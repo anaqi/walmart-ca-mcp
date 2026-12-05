@@ -911,8 +911,30 @@ export async function getDeliverySlots(
       const first = list.findIndex((d: any) => d.slots.length)
       list = list.slice(Math.max(0, first), Math.max(0, first) + days)
     }
+    // Walmart leaves the currently reserved option out of the list (e.g. a held express slot), so mark it and add it
+    // back to its day; otherwise an assistant would think it is no longer offered.
+    const current = toFulfillment(cart)
+    const r = current.reservation
+    if (r && !r.expired && (!opts.mode || r.mode === data.mode)) {
+      for (const d of list) for (const s of d.slots) if (s.slotId === r.slotId) s.reserved = true
+      if (!list.some((d: any) => d.slots.some((s: any) => s.slotId === r.slotId))) {
+        const day = r.start ? r.start.slice(0, 10) : new Date().toLocaleDateString('en-CA', { timeZone: 'America/Toronto' })
+        const target = list.find((d: any) => d.date === day)
+        target?.slots.unshift({
+          slotId: r.slotId,
+          window: r.window,
+          start: r.start,
+          end: r.end,
+          available: true,
+          kind: r.kind,
+          price: r.price,
+          reserved: true,
+          heldUntil: r.heldUntil,
+        })
+      }
+    }
     return {
-      current: toFulfillment(cart),
+      current,
       mode: data.mode,
       store: data.store,
       showing: list.map((d: any) => d.date),

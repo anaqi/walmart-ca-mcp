@@ -263,7 +263,10 @@ Same-day **express** options (`kind: "express"`, listed first under today, durin
 or "Instacart" for the paid priority option), `maxItems` (e.g. 20) and `offerExpires`. Typical: Walmart express
 "within 60 min" $0 for Walmart+ (regular $8.97); Instacart priority "~111-170 min" $6.00 (regular $14.97). Time
 filters always keep express options. Express reservations are held only ~10 minutes and show `kind: "express"`,
-`window: "ASAP (express)"`. Delivery windows are 2 hours; pickup windows are 1 hour.
+`window: "ASAP (express)"`.
+
+Walmart leaves the **currently reserved** option out of its list; the tool adds it back at the top of its day with
+`reserved: true` (and `heldUntil`), so a held express option does not look unavailable. Delivery windows are 2 hours; pickup windows are 1 hour.
 
 ### `reserve_slot` *(changes the account)*
 | Input | Notes |
