@@ -428,3 +428,143 @@ export async function getMyItems(
     }
   })
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Purchase history. /en/orders loads a PurchaseHistoryV3 GraphQL query (5 orders per page, cursor paging, filter ids
+// such as "last-3-months", "year-1", "returned"). We let the page make its first call, then repeat that same request
+// from inside the page with a different cursor / filter, exactly as the "Next page" button does.
+// Order details come from the getOrder query on /en/orders/<id>. Payment and address fields are never returned.
+
+const isPurchaseHistory = (u: string) => /\/graphql\/PurchaseHistoryV3\//.test(u)
+
+function toOrderSummary(o: any) {
+  const groups: any[] = o?.groups || []
+  return {
+    orderId: o?.id,
+    date: clean(o?.orderDate),
+    title: clean(o?.title),
+    inStore: !!o?.isInStore,
+    total: clean(o?.priceDetails?.orderTotal?.displayValue),
+    itemCount: o?.itemCount ?? null,
+    fulfillment: groups.map(g => ({
+      type: clean(g?.deliveryMessage),
+      status: clean(g?.status?.statusType),
+      statusText: clean((g?.status?.message?.parts || []).map((p: any) => p?.text || '').join('')),
+      items: (g?.items || []).map((i: any) => ({ name: norm(i?.name), quantity: i?.quantity ?? null, unavailable: !!i?.isUnavailable })),
+    })),
+  }
+}
+
+export async function getOrders(opts: { limit?: number; filter?: string; search?: string } = {}) {
+  const limit = Math.min(100, Math.max(1, Math.floor(opts.limit ?? 10)))
+  return withPage(async page => {
+    const first = page.waitForRequest(r => isPurchaseHistory(r.url()), { timeout: 30000 })
+    const firstRes = page.waitForResponse(r => isPurchaseHistory(r.url()), { timeout: 30000 })
+    await page.goto(`${BASE_URL}/${LANG}/orders`, { waitUntil: 'domcontentloaded' })
+    let req, body: any
+    try {
+      req = await first
+      body = await (await firstRes).json()
+    } catch {
+      if (await isChallenge(page)) throw new ChallengeError(page.url())
+      await signedInOrThrow(page)
+      throw new Error('Purchase history did not load')
+    }
+    const base = new URL(req.url())
+    const vars = JSON.parse(base.searchParams.get('variables') || '{}')
+    const headers = Object.fromEntries(
+      Object.entries(req.headers()).filter(([k]) => !/^(cookie|host|content-length|accept-encoding|connection|referer|origin)$/i.test(k) && !k.startsWith(':'))
+    )
+    const ph0 = body?.data?.purchaseHistory
+    if (!ph0) throw new Error(`Purchase history not returned: ${JSON.stringify(body?.errors || body).slice(0, 300)}`)
+    const filters = (ph0.filterGroups || []).flatMap((g: any) => [
+      ...(g?.singleChoiceFilters || []).map((f: any) => ({ id: f.id, label: clean(f.label), group: clean(g.label) })),
+      ...(g?.toggleFilter ? [{ id: g.toggleFilter.id, label: clean(g.toggleFilter.label), group: clean(g.label) }] : []),
+    ])
+    if (opts.filter && !filters.some((f: any) => f.id === opts.filter))
+      throw new Error(`Unknown filter "${opts.filter}". Available: ${filters.map((f: any) => `${f.id} (${f.label})`).join(', ')}`)
+
+    const fetchPage = async (cursor: string) => {
+      const v = JSON.parse(JSON.stringify(vars))
+      v.input = { ...v.input, cursor, filterIds: opts.filter ? [opts.filter] : [], search: opts.search || '' }
+      base.searchParams.set('variables', JSON.stringify(v))
+      const res = await page.evaluate(
+        async (url: string, headers: Record<string, string>) => {
+          const r = await fetch(url, { headers, credentials: 'include' })
+          return { status: r.status, text: await r.text() }
+        },
+        base.toString(),
+        headers
+      )
+      if (res.status !== 200) throw new Error(`Purchase history request failed (HTTP ${res.status})`)
+      const json = JSON.parse(res.text)
+      if (!json?.data?.purchaseHistory) throw new Error(`Purchase history not returned: ${JSON.stringify(json?.errors || json).slice(0, 300)}`)
+      return json.data.purchaseHistory
+    }
+
+    const orders: any[] = []
+    let ph = opts.filter || opts.search ? await fetchPage('') : ph0
+    for (;;) {
+      orders.push(...(ph.orders || []))
+      const next = ph.pageInfo?.nextPageCursor
+      if (orders.length >= limit || !next) break
+      await new Promise(r => setTimeout(r, 600 + Math.random() * 600))
+      ph = await fetchPage(next)
+    }
+    return {
+      filter: opts.filter || null,
+      search: opts.search || null,
+      returned: Math.min(limit, orders.length),
+      more: orders.length > limit || !!ph.pageInfo?.nextPageCursor,
+      filters,
+      orders: orders.slice(0, limit).map(toOrderSummary),
+    }
+  })
+}
+
+export async function getOrderDetails(orderId: string) {
+  const id = (orderId.match(/\d{10,}/) || [])[0]
+  if (!id) throw new Error(`Not a Walmart.ca order id: ${orderId}`)
+  return withPage(async page => {
+    const res = page.waitForResponse(r => /\/graphql\/getOrder\//.test(r.url()), { timeout: 30000 })
+    await page.goto(`${BASE_URL}/${LANG}/orders/${id}`, { waitUntil: 'domcontentloaded' })
+    let body: any
+    try {
+      body = await (await res).json()
+    } catch {
+      if (await isChallenge(page)) throw new ChallengeError(page.url())
+      await signedInOrThrow(page)
+      throw new Error(`Order ${id} did not load`)
+    }
+    const o = body?.data?.order
+    if (!o) throw new Error(`Order ${id} not found: ${JSON.stringify(body?.errors || '').slice(0, 300)}`)
+    const pd = o.priceDetails || {}
+    const row = (x: any) => (x ? { label: clean(x.label), amount: clean(x.displayValue) } : null)
+    const groups: any[] = o.groups_2101 || o.groups || []
+    return {
+      orderId: o.id,
+      date: clean(o.orderDate),
+      title: clean(o.title),
+      itemCount: o.itemCount ?? null,
+      shipments: groups.map(g => ({
+        type: clean(g?.deliveryMessage),
+        status: clean(g?.status?.statusType),
+        deliveryDate: clean(g?.deliveryDate),
+        items: (g?.items || []).map((i: any) => ({
+          id: i?.productInfo?.usItemId || null,
+          name: norm(i?.productInfo?.name),
+          quantity: i?.quantity ?? null,
+          weight: i?.requestedWeight ? norm(`${i.requestedWeight.value ?? ''} ${i.requestedWeight.unitOfMeasure ?? ''}`) || null : null,
+          lineTotal: clean(i?.priceInfo?.linePrice?.displayValue),
+          url: i?.productInfo?.usItemId ? `${BASE_URL}/${LANG}/ip/${i.productInfo.usItemId}` : null,
+        })),
+      })),
+      subtotal: clean(pd.subTotal?.displayValue),
+      savings: clean(pd.savings?.displayValue),
+      fees: (pd.fees || []).map(row),
+      tax: clean(pd.taxTotal?.displayValue),
+      tip: clean(pd.driverTip?.displayValue),
+      total: clean(pd.grandTotal?.displayValue),
+    }
+  })
+}

@@ -13,12 +13,14 @@ products and read product details through a real Chrome browser with a persisten
 | `search_products` | Search Walmart.ca. Returns id, name, brand, price and was-price (CAD), stock, rating, seller (Walmart or marketplace), badges, delivery estimate, URL and image. Sponsored listings are excluded unless `includeSponsored` is true. Supports `page` and `limit`. |
 | `get_product_details` | One product by id or walmart.ca URL: price, stock, seller, category, highlights, description, specifications, variants and images. |
 | `get_my_items` | The account's **My Items** (previously bought products, up to 300): current price, unit price, stock and how often bought ("Bought 5+ times"). Filter by `category` (case-insensitive; the list comes back in `categories`), name `search`, `inStockOnly`; page with `limit`/`offset`. Reorder by passing an id to `add_to_cart`. |
+| `get_orders` | Purchase history, newest first: order id, date, total, item count, and per delivery/pickup group the status and item names with quantities. Filters: `last-3-months`, `last-6-months`, `year-0` (this year), `year-1`, ..., `returned`, `in-store` (valid ids come back in `filters`); item-name `search`; `limit` up to 100 (pages through the site's 5-per-page history). |
+| `get_order_details` | One order: each item with product id, quantity and price, plus subtotal, savings, fees, tax, tip and total. Payment and address details are left out. |
 | `get_cart` | Items in the signed-in cart: id, name, quantity, price, line total, seller, plus item count, subtotal and fees. Saved-for-later items are not included. |
 | `add_to_cart` | Add a product (by id or URL) to the cart, `quantity` 1-12, added to any quantity already there. Returns the cart line and new subtotal. |
 | `remove_from_cart` | Remove a product (all units) from the cart. Saved-for-later items are never touched. |
 | `session_status` | Whether the site is reachable, whether the bot check is blocking, whether the profile is signed in, and which store prices are shown for. Returns no account details. |
 
-`get_my_items` and the cart tools need a signed-in profile (see [Signing in](#signing-in-optional)). There is **no checkout or order tool**:
+`get_my_items`, the order tools and the cart tools need a signed-in profile (see [Signing in](#signing-in-optional)). There is **no checkout or order tool**:
 the server can fill a cart, but placing the order stays with you. Other tools are read-only. Prices depend on the store / postal code selected in the profile (`store` in each result).
 
 ## Why a real browser, and why rebrowser
@@ -113,6 +115,9 @@ the account menu shows you are signed in, and the session stays in the profile. 
 | `LOGIN_TIMEOUT_MS` | `1800000` | How long `login` waits for you to sign in. |
 
 ## How it works
+
+Purchase history: the orders page makes its own history request; further pages and filters repeat that request from
+inside the page with a new cursor or filter, the same way the site's "Next page" does.
 
 Cart changes click the site's own buttons ("Add to cart", "Increase quantity", "Remove") and wait for the
 cart update Walmart.ca sends in response, then re-read the cart to confirm. The cart itself is read from the data

@@ -3,7 +3,17 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
 import { ChallengeError, shutdown } from './browser.js'
-import { addToCart, getCart, getMyItems, getProductDetails, removeFromCart, searchProducts, sessionStatus } from './walmart.js'
+import {
+  addToCart,
+  getCart,
+  getMyItems,
+  getOrderDetails,
+  getOrders,
+  getProductDetails,
+  removeFromCart,
+  searchProducts,
+  sessionStatus,
+} from './walmart.js'
 
 const server = new McpServer({ name: 'walmart-ca', version: '0.1.0' })
 
@@ -83,6 +93,38 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async args => run(() => getMyItems(args))
+)
+
+server.registerTool(
+  'get_orders',
+  {
+    title: 'Walmart.ca purchase history',
+    description:
+      'Recent Walmart.ca orders for the signed-in account, newest first: order id, date, total, item count, and per ' +
+      'delivery/pickup group the status and item names with quantities. Filter by date ("last-3-months", ' +
+      '"last-6-months", "year-0" = this year, "year-1" = last year, ...), "returned", or in-store purchases; the ' +
+      'valid ids come back in "filters". Use get_order_details for item prices and the order breakdown.',
+    inputSchema: {
+      limit: z.number().int().min(1).max(100).optional().describe('Orders to return (default 10)'),
+      filter: z.string().optional().describe('One filter id from "filters", e.g. "last-3-months" or "year-1"'),
+      search: z.string().optional().describe('Search orders by item name'),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async args => run(() => getOrders(args))
+)
+
+server.registerTool(
+  'get_order_details',
+  {
+    title: 'Walmart.ca order details',
+    description:
+      'One Walmart.ca order: each item with product id, quantity and price, plus subtotal, savings, fees, tax, tip and ' +
+      'total. Payment and address details are not returned.',
+    inputSchema: { orderId: z.string().min(1).describe('Order id from get_orders, e.g. 600000144723643') },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ orderId }) => run(() => getOrderDetails(orderId))
 )
 
 server.registerTool(
