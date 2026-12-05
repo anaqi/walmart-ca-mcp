@@ -1,5 +1,7 @@
+import fs from 'fs'
+import path from 'path'
 import type { Page } from 'rebrowser-puppeteer-core'
-import { BASE_URL, LANG } from './config.js'
+import { BASE_URL, DEBUG_DIR, LANG } from './config.js'
 import { ChallengeError, isChallenge, loadNextData, withPage } from './browser.js'
 
 export interface SearchItem {
@@ -712,13 +714,84 @@ async function panelMode(page: Page, current: any, mode: Mode) {
   return body.data.slots
 }
 
-export async function getDeliverySlots(opts: { mode?: Mode; availableOnly?: boolean } = {}) {
+/** Save the raw slot data when WALMART_DEBUG_DIR is set (to see new slot types such as same-day express). */
+function dumpSlots(label: string, slots: any) {
+  if (!DEBUG_DIR) return
+  try {
+    fs.mkdirSync(DEBUG_DIR, { recursive: true, mode: 0o700 })
+    const { customerLocationInfo, cartCustomerContext, ...rest } = slots || {} // leave out customer details
+    fs.writeFileSync(
+      path.join(DEBUG_DIR, `${new Date().toISOString().replace(/[:.]/g, '-')}-slots-${label}.json`),
+      JSON.stringify(rest, null, 1),
+      { mode: 0o600 }
+    )
+    // keep the 20 newest dumps
+    const dumps = fs.readdirSync(DEBUG_DIR).filter(f => f.includes('-slots-')).sort()
+    for (const f of dumps.slice(0, Math.max(0, dumps.length - 20))) fs.unlinkSync(path.join(DEBUG_DIR, f))
+  } catch {}
+}
+
+/** "2026-12-05", "today" or "tomorrow" (store time) -> "YYYY-MM-DD". */
+function dayOf(input: string): string {
+  const s = input.trim().toLowerCase()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s
+  const ymd = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'America/Toronto' })
+  if (s === 'today') return ymd(new Date())
+  if (s === 'tomorrow') return ymd(new Date(Date.now() + 24 * 3600 * 1000))
+  throw new Error(`Date must be YYYY-MM-DD, "today" or "tomorrow", not "${input}"`)
+}
+
+/** "10am", "10:30", "14" -> minutes after midnight. */
+function minutesOf(input: string): number {
+  const m = input.trim().toLowerCase().match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/)
+  if (!m) throw new Error(`Time must look like "10am", "2:30pm" or "14:00", not "${input}"`)
+  let h = Number(m[1]) % 24
+  if (m[3] === 'pm' && h < 12) h += 12
+  if (m[3] === 'am' && h === 12) h = 0
+  return h * 60 + Number(m[2] || 0)
+}
+const minutesIn = (iso: string) => {
+  const m = iso.match(/T(\d{2}):(\d{2})/)
+  return m ? Number(m[1]) * 60 + Number(m[2]) : 0
+}
+
+export async function getDeliverySlots(
+  opts: { mode?: Mode; availableOnly?: boolean; date?: string; days?: number; earliest?: string; latest?: string } = {}
+) {
+  const date = opts.date ? dayOf(opts.date) : null
+  const days = Math.min(7, Math.max(1, Math.floor(opts.days ?? 3)))
+  const from = opts.earliest ? minutesOf(opts.earliest) : null
+  const to = opts.latest ? minutesOf(opts.latest) : null
   return withPage(async page => {
     const { cart, slots } = await openSlotPanel(page)
-    const data = toSlots(opts.mode ? await panelMode(page, slots, opts.mode) : slots)
-    if (opts.availableOnly !== false)
-      data.days = data.days.map((d: any) => ({ ...d, slots: d.slots.filter((s: any) => s.available) }))
-    return { current: toFulfillment(cart), ...data }
+    const raw = opts.mode ? await panelMode(page, slots, opts.mode) : slots
+    dumpSlots(opts.mode || 'current', raw)
+    const data = toSlots(raw)
+    let list = data.days.map((d: any) => ({
+      ...d,
+      slots: d.slots.filter(
+        (s: any) =>
+          (opts.availableOnly === false || s.available) &&
+          (from == null || minutesIn(s.start) >= from) &&
+          (to == null || minutesIn(s.end) <= to)
+      ),
+    }))
+    if (date) {
+      list = list.filter((d: any) => d.date === date)
+      if (!list.length) throw new Error(`No slots listed for ${date}. Walmart shows ${data.days.map((d: any) => d.date).join(', ')}.`)
+    } else {
+      // skip leading days with nothing bookable (e.g. today in the evening), then take `days` days
+      const first = list.findIndex((d: any) => d.slots.length)
+      list = list.slice(Math.max(0, first), Math.max(0, first) + days)
+    }
+    return {
+      current: toFulfillment(cart),
+      mode: data.mode,
+      store: data.store,
+      showing: list.map((d: any) => d.date),
+      allDates: data.days.map((d: any) => d.date),
+      days: list,
+    }
   })
 }
 

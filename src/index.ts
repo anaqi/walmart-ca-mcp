@@ -239,17 +239,21 @@ server.registerTool(
   {
     title: 'Walmart.ca pickup / delivery time slots',
     description:
-      'Time slots for the signed-in cart, next 7 days: per day, each slot window, price (Walmart+ prices shown as $0 ' +
+      'Time slots for the signed-in cart (Walmart lists 7 days; default returns 3 from the first bookable day): per day, each slot window, price (Walmart+ prices shown as $0 ' +
       'with the regular price), kind (scheduled, or express/"now" options when Walmart offers them, usually same day) ' +
       'and slotId. Also the cart\'s current mode, store and reserved slot. mode picks pickup or delivery slots ' +
       '(default: the cart\'s current mode; viewing does not change the cart). The cart must have items.',
     inputSchema: {
       mode: modeSchema.optional().describe('pickup or delivery (default: current)'),
+      date: z.string().optional().describe('One day: YYYY-MM-DD, "today" or "tomorrow"'),
+      days: z.number().int().min(1).max(7).optional().describe('Without date: how many days from the first bookable day (default 3)'),
+      earliest: z.string().optional().describe('Only slots starting at or after this time, e.g. "10am"'),
+      latest: z.string().optional().describe('Only slots ending by this time, e.g. "2pm"'),
       availableOnly: z.boolean().optional().describe('Only available slots (default true)'),
     },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
-  async ({ mode, availableOnly }) => run(() => getDeliverySlots({ mode, availableOnly }))
+  async args => run(() => getDeliverySlots(args))
 )
 
 server.registerTool(
