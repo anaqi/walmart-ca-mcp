@@ -22,6 +22,9 @@ Full reference with inputs, outputs and example flows for AI assistants: [docs/T
 | `add_to_cart` | Add a product (by id or URL) to the cart, `quantity` 1-12, added to any quantity already there. Returns the cart line and new subtotal. |
 | `set_cart_quantity` | Set an item already in the cart to an exact quantity (0-12; 0 removes it), using the cart's own - / + buttons. |
 | `remove_from_cart` | Remove a product (all units) from the cart. Saved-for-later items are never touched. |
+| `get_saved_for_later` | Items in the cart's "Saved for later" list: id, name, quantity, price, availability. |
+| `save_for_later` | Move a cart item to "Saved for later". |
+| `move_to_cart` | Move a saved item back into the cart (handles Walmart's confirmation pop-up and returns its `notice`). |
 | `get_flyer` | Current flyer items for the profile's store (main weekly flyer by default; Private Brands, Holiday Gifting, ... via `flyer`): name, brand, flyer price ("$2.44", "$3.97/lb", "From $9.97"), regular price, deal (e.g. Rollback), category, details, valid-to date. `id` is the Walmart product id, so items go straight into `add_to_cart`. Filter by `search` words or `category`. Cached for an hour. |
 | `get_my_deals` | Which of **My Items** are in any current flyer. `onSale`: exact matches by product id (flyer price, regular price, deal, how often bought), most-bought first. `possibleMatches`: flyer items that look like one of your items (same brand and product word, e.g. "Sealtest 5% or 10% cream"), to check. |
 | `get_delivery_slots` | Pickup or delivery time slots: window, price (Walmart+ prices as $0 with the regular price), kind (scheduled, or express / "now" options when offered, usually same day) and `slotId`; plus the current mode and reservation. Filter with `date` (YYYY-MM-DD, `today`, `tomorrow`), `earliest` / `latest` ("10am", "14:00"); without a date, `days` (default 3) from the first bookable day. Viewing the other mode does not change the cart. |

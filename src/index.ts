@@ -13,6 +13,9 @@ import {
   getFlyer,
   getMyDeals,
   getProductDetails,
+  getSavedForLater,
+  moveToCart,
+  saveForLater,
   removeFromCart,
   reserveSlot,
   setCartQuantity,
@@ -213,6 +216,41 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
   },
   async ({ product }) => run(() => removeFromCart(product))
+)
+
+server.registerTool(
+  'get_saved_for_later',
+  {
+    title: 'Walmart.ca Saved for later',
+    description: 'Items in the signed-in cart\'s "Saved for later" list: id, name, quantity, price, availability.',
+    inputSchema: {},
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async () => run(() => getSavedForLater())
+)
+
+server.registerTool(
+  'save_for_later',
+  {
+    title: 'Move a cart item to Saved for later',
+    description: 'Move an item from the cart to "Saved for later" (it leaves the cart but stays on the account).',
+    inputSchema: { product: z.string().min(1).describe('Product id (as in get_cart) or walmart.ca product URL') },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
+  async ({ product }) => run(() => saveForLater(product))
+)
+
+server.registerTool(
+  'move_to_cart',
+  {
+    title: 'Move a Saved for later item back to the cart',
+    description:
+      'Move an item from "Saved for later" back into the cart. May return a notice (e.g. the pharmacist message for ' +
+      'medication) - pass it on.',
+    inputSchema: { product: z.string().min(1).describe('Product id (as in get_saved_for_later) or walmart.ca product URL') },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
+  async ({ product }) => run(() => moveToCart(product))
 )
 
 server.registerTool(

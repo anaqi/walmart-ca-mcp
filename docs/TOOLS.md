@@ -28,6 +28,8 @@ combine. All prices are in CAD, for the store shown in the results.
 | Flyer & deals | `get_flyer`, `get_my_deals` | no |
 | Cart | `get_cart` | no |
 | Cart | `add_to_cart`, `set_cart_quantity`, `remove_from_cart` | **yes** |
+| Saved for later | `get_saved_for_later` | no |
+| Saved for later | `save_for_later`, `move_to_cart` | **yes** |
 | Pickup / delivery | `get_delivery_slots` | no |
 | Pickup / delivery | `reserve_slot`, `set_fulfillment_mode` | **yes** |
 
@@ -225,6 +227,16 @@ Example flow, *"Add 2 of my usual cream and drop the butter"*:
 2. `add_to_cart {"product": "<id>", "quantity": 2}`
 3. `get_cart {}` → find the butter's id → `remove_from_cart {"product": "<id>"}`
 4. Report the new subtotal.
+
+### Saved for later
+- `get_saved_for_later` *(read)*: `count` and `items[]` (`id`, `name`, `quantity`, `price`, `availability`).
+- `save_for_later` *(changes the cart)*: `product` (id in the cart) → moves it out of the cart into Saved for later;
+  returns the new cart count/subtotal and saved count.
+- `move_to_cart` *(changes the cart)*: `product` (id in Saved for later) → back into the cart; may return a `notice`
+  (e.g. the pharmacist message for medication).
+
+Example: *"Not this week, keep the Voltaren for later"* → `get_cart` → `save_for_later {"product": "<id>"}`.
+Next week: *"Add back what I saved"* → `get_saved_for_later` → `move_to_cart` each.
 
 ---
 

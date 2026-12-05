@@ -309,8 +309,13 @@ async function confirmCartDialog(page: Page) {
  * confirmation pop-up with its own "Add to cart" (medication notice), confirm it and return its text as a notice; any
  * other pop-up is reported as an error with its text instead of timing out.
  */
-async function clickAndWaitForUpdate(page: Page, click: () => Promise<boolean>, what: string): Promise<string | null> {
-  const res = page.waitForResponse(isUpdateItems, { timeout: 30000 })
+async function clickAndWaitForUpdate(
+  page: Page,
+  click: () => Promise<boolean>,
+  what: string,
+  isTarget: (r: any) => boolean = isUpdateItems
+): Promise<string | null> {
+  const res = page.waitForResponse(isTarget, { timeout: 30000 })
   if (!(await click())) {
     res.catch(() => {})
     throw new Error(`Could not find the ${what} button`)
@@ -1287,4 +1292,89 @@ export async function trackOrder(orderId?: string) {
   const out = []
   for (const o of active.slice(0, 3)) out.push(toTracking(await withPage(page => fetchOrder(page, o.orderId))))
   return { orders: out }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Saved for later. The cart page also loads getSFL (same line-item shape as the cart). Cart lines have a button
+// labelled "Save for later: <name>" (sends moveToSFL); saved lines have "Move to cart: <name>" (sends moveSFLToCart)
+// and "Remove: <name>".
+
+const isGraphql = (op: string) => (r: { url(): string; request(): { method(): string } }) =>
+  new RegExp(`/graphql/${op}/`).test(r.url()) && r.request().method() === 'POST'
+
+/** Cart page load that also returns the saved-for-later list. */
+async function loadCartAndSaved(page: Page) {
+  const sflRes = page
+    .waitForResponse(r => /\/graphql\/getSFL\//.test(r.url()), { timeout: 30000 })
+    .then(r => r.json())
+    .catch(() => null)
+  const cart = await loadCart(page)
+  const sfl: any = await sflRes
+  const saved = (sfl?.data?.sfl?.lineItems || []).map((li: any) => ({
+    id: li.product?.usItemId || li.product?.id,
+    name: norm(li.product?.name),
+    quantity: li.quantity ?? null,
+    price: clean(li.priceInfo?.itemPrice?.displayValue) || clean(li.product?.priceInfo?.currentPrice?.priceString),
+    availability:
+      clean(li.product?.availabilityStatusV2?.display) ||
+      ({ IN_STOCK: 'In stock', OUT_OF_STOCK: 'Out of stock' } as Record<string, string>)[li.product?.availabilityStatus] ||
+      clean(li.product?.availabilityStatus) ||
+      null,
+    url: `${BASE_URL}/${LANG}/ip/${li.product?.usItemId || li.product?.id}`,
+  }))
+  return { cart, saved }
+}
+
+async function clickLabelled(page: Page, label: string) {
+  return page.evaluate((label: string) => {
+    const b = [...document.querySelectorAll('button')].find(
+      x => (x as HTMLElement).offsetParent && (x.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim() === label
+    ) as HTMLButtonElement | undefined
+    if (!b || b.disabled) return false
+    b.click()
+    return true
+  }, label)
+}
+
+export async function getSavedForLater() {
+  return withPage(async page => {
+    const { saved } = await loadCartAndSaved(page)
+    await signedInOrThrow(page)
+    return { count: saved.length, items: saved }
+  })
+}
+
+export async function saveForLater(idOrUrl: string) {
+  const id = productIdFrom(idOrUrl)
+  return withPage(async page => {
+    const { cart } = await loadCartAndSaved(page)
+    await signedInOrThrow(page)
+    const line = toCart(cart).items.find(l => l.id === id)
+    if (!line) throw new Error(`Product ${id} is not in the cart`)
+    await clickAndWaitForUpdate(page, () => clickLabelled(page, `Save for later: ${line.name}`), 'Save for later', isGraphql('moveToSFL'))
+    const after = await loadCartAndSaved(page)
+    if (toCart(after.cart).items.some(l => l.id === id)) throw new Error('The item is still in the cart')
+    return { saved: line.name, cart: { itemCount: toCart(after.cart).itemCount, subtotal: toCart(after.cart).subtotal }, savedForLater: after.saved.length }
+  })
+}
+
+export async function moveToCart(idOrUrl: string) {
+  const id = productIdFrom(idOrUrl)
+  return withPage(async page => {
+    const { saved } = await loadCartAndSaved(page)
+    await signedInOrThrow(page)
+    const item = saved.find((s: any) => s.id === id)
+    if (!item) throw new Error(`Product ${id} is not in Saved for later`)
+    const notice = await clickAndWaitForUpdate(page, () => clickLabelled(page, `Move to cart: ${item.name}`), 'Move to cart', isGraphql('moveSFLToCart'))
+    const after = await loadCartAndSaved(page)
+    const line = toCart(after.cart).items.find(l => l.id === id)
+    if (!line) throw new Error('The item did not appear in the cart')
+    return {
+      moved: item.name,
+      line,
+      cart: { itemCount: toCart(after.cart).itemCount, subtotal: toCart(after.cart).subtotal },
+      savedForLater: after.saved.length,
+      ...(notice ? { notice } : {}),
+    }
+  })
 }
