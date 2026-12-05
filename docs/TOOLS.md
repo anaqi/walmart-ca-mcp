@@ -13,6 +13,9 @@ combine. All prices are in CAD, for the store shown in the results.
   `set_fulfillment_mode`. Do them when the person asked for them, and say what changed.
 - **Product ids are shared across tools.** An `id` from search, My Items, the flyer, deals, an order or the cart can be
   passed to `get_product_details`, `add_to_cart`, `set_cart_quantity` and `remove_from_cart`.
+- **Walmart vs marketplace:** items sold by Walmart can arrive the same day (often within hours); marketplace sellers
+  ship separately and slower (often 4-6 days, see `deliveryDate`). When something is needed soon, prefer `seller:
+  "Walmart"` and say when an item is only available from a marketplace seller.
 - **Errors are plain sentences** ("Product X is not in the cart", "Unknown category ... Available: ..."). Read them and
   adjust; most list the valid values.
 - If a tool says Walmart showed its **"Press & Hold" bot check**, or that the profile is **not signed in**, stop and tell
@@ -243,7 +246,12 @@ Next week: *"Add back what I saved"* → `get_saved_for_later` → `move_to_cart
 
 ## Pickup / delivery and time slots
 
-The cart must contain items for these to work.
+The cart must contain items for these to work; with an empty cart `get_delivery_slots` says so (Walmart only shows
+times for a cart with items).
+
+Reservation etiquette: reserve only when the person is about to check out. Express holds last ~10 minutes and
+scheduled ones ~30 minutes, and while an option is held Walmart hides it from the list in the app too, so do not
+leave exploratory or test reservations on someone's cart.
 
 ### `get_delivery_slots`
 | Input | Notes |
