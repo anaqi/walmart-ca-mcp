@@ -522,6 +522,41 @@ export async function getOrders(opts: { limit?: number; filter?: string; search?
   })
 }
 
+// Items of one order group. Completed orders split items into sub-groups ("7 items received", "1 unavailable item")
+// with categories (Shopped, Weight-adjusted, Unavailable, Substituted, ...). The flat group.items list mixes them,
+// so an unavailable item would look bought: use the sub-groups when present.
+const ITEM_STATUS: Record<string, string> = {
+  REGULAR: 'Received',
+  WEIGHT_ADJUSTED: 'Received (price adjusted to actual weight)',
+  SUBSTITUTED: 'Substitute received',
+  RETURNED: 'Refunded (no need to return)',
+  UNAVAILABLE: 'Unavailable (not charged)',
+}
+const NOT_CHARGED = /UNAVAILABLE|CANCEL|NIL_PICK|OUT_OF_STOCK/i
+function orderItems(g: any) {
+  const toItem = (i: any, cat?: any) => {
+    const type = clean(cat?.type)
+    const subStatus = clean(i?.substitutionInfo?.substitutionStatus)
+    return {
+      id: i?.productInfo?.usItemId || null,
+      name: norm(i?.productInfo?.name),
+      quantity: i?.quantity ?? null,
+      status: type ? ITEM_STATUS[type] || clean(cat?.name) || type : 'Ordered',
+      statusType: type || null,
+      charged: type ? !NOT_CHARGED.test(type) : true,
+      ...(type === 'RETURNED' ? { refunded: true } : {}),
+      ...(subStatus ? { substitution: subStatus.toLowerCase() } : {}),
+      weight: i?.requestedWeight ? norm(`${i.requestedWeight.value ?? ''} ${i.requestedWeight.unitOfMeasure ?? ''}`) || null : null,
+      lineTotal: clean(i?.priceInfo?.linePrice?.displayValue),
+      url: i?.productInfo?.usItemId ? `${BASE_URL}/${LANG}/ip/${i.productInfo.usItemId}` : null,
+    }
+  }
+  const fromSub = (g?.subGroups || []).flatMap((sg: any) =>
+    (sg?.categories || []).flatMap((c: any) => (c?.items || []).map((i: any) => toItem(i, c)))
+  )
+  return fromSub.length ? fromSub : (g?.items || []).map((i: any) => toItem(i))
+}
+
 export async function getOrderDetails(orderId: string) {
   const id = (orderId.match(/\d{10,}/) || [])[0]
   if (!id) throw new Error(`Not a Walmart.ca order id: ${orderId}`)
@@ -550,14 +585,8 @@ export async function getOrderDetails(orderId: string) {
         type: clean(g?.deliveryMessage),
         status: clean(g?.status?.statusType),
         deliveryDate: clean(g?.deliveryDate),
-        items: (g?.items || []).map((i: any) => ({
-          id: i?.productInfo?.usItemId || null,
-          name: norm(i?.productInfo?.name),
-          quantity: i?.quantity ?? null,
-          weight: i?.requestedWeight ? norm(`${i.requestedWeight.value ?? ''} ${i.requestedWeight.unitOfMeasure ?? ''}`) || null : null,
-          lineTotal: clean(i?.priceInfo?.linePrice?.displayValue),
-          url: i?.productInfo?.usItemId ? `${BASE_URL}/${LANG}/ip/${i.productInfo.usItemId}` : null,
-        })),
+        summary: (g?.subGroups || []).map((sg: any) => clean(sg?.title)).filter(Boolean),
+        items: orderItems(g),
       })),
       subtotal: clean(pd.subTotal?.displayValue),
       savings: clean(pd.savings?.displayValue),

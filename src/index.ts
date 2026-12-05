@@ -103,7 +103,8 @@ server.registerTool(
       'Recent Walmart.ca orders for the signed-in account, newest first: order id, date, total, item count, and per ' +
       'delivery/pickup group the status and item names with quantities. Filter by date ("last-3-months", ' +
       '"last-6-months", "year-0" = this year, "year-1" = last year, ...), "returned", or in-store purchases; the ' +
-      'valid ids come back in "filters". Use get_order_details for item prices and the order breakdown.',
+      'valid ids come back in "filters". Item lists here are as ordered; use get_order_details for what was actually ' +
+      'received (unavailable / substituted items), item prices and the order breakdown.',
     inputSchema: {
       limit: z.number().int().min(1).max(100).optional().describe('Orders to return (default 10)'),
       filter: z.string().optional().describe('One filter id from "filters", e.g. "last-3-months" or "year-1"'),
@@ -119,8 +120,11 @@ server.registerTool(
   {
     title: 'Walmart.ca order details',
     description:
-      'One Walmart.ca order: each item with product id, quantity and price, plus subtotal, savings, fees, tax, tip and ' +
-      'total. Payment and address details are not returned.',
+      'One Walmart.ca order: each item with product id, quantity, price and what happened to it: Received, Received ' +
+      '(price adjusted to actual weight), Substitute received, Refunded (no need to return), Unavailable (not charged; ' +
+      '"charged": false). Walmart does not say which ordered item a substitute replaced. Also a per-shipment summary ' +
+      '("7 items received", "1 unavailable item") and subtotal, savings, fees, tax, tip and total. Payment and address ' +
+      'details are not returned.',
     inputSchema: { orderId: z.string().min(1).describe('Order id from get_orders, e.g. 600000144723643') },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
