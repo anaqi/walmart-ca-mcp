@@ -264,7 +264,7 @@ export async function getCart() {
   return withPage(async page => {
     const cart = await loadCart(page)
     await signedInOrThrow(page)
-    return toCart(cart)
+    return { ...toCart(cart), fulfillment: toFulfillment(cart) }
   })
 }
 
@@ -595,5 +595,198 @@ export async function getOrderDetails(orderId: string) {
       tip: clean(pd.driverTip?.displayValue),
       total: clean(pd.grandTotal?.displayValue),
     }
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Pickup / delivery and time slots (cart page). The "Reserve a time" panel loads a getSlots query (7 days); each
+// slot's radio is labelled for="slotradio-<slot id>", day circles are labelled "Saturday 12/5", and "Reserve" sends
+// reserveSlotMutation. The cart-level Pickup / Delivery cards send updateFulfillmentOption.
+// Store names are returned; the customer's address is not.
+
+export type Mode = 'pickup' | 'delivery'
+const modeOf = (s: unknown): Mode | null => (/pickup/i.test(String(s)) ? 'pickup' : /deliver/i.test(String(s)) ? 'delivery' : null)
+const isGetSlots = (u: string) => /\/graphql\/getSlots\//.test(u)
+const isShortcut = (u: string) => /CART_SHORTCUT/.test(decodeURIComponent(u))
+/** "2026-12-05T11:00:00-05:00" -> "11am" (Walmart sends store-local times). */
+const timeFmt = (iso: string | null) => {
+  const m = typeof iso === 'string' ? iso.match(/T(\d{2}):(\d{2})/) : null
+  if (!m) return null
+  const h = Number(m[1])
+  return `${h % 12 || 12}${m[2] === '00' ? '' : ':' + m[2]}${h < 12 ? 'am' : 'pm'}`
+}
+
+function toReservation(f: any) {
+  const r = f?.reservation
+  if (!r?.reservedSlot) return null
+  const s = r.reservedSlot
+  return {
+    slotId: s.id,
+    mode: modeOf(s.fulfillmentOption || s.fulfillmentType),
+    start: s.startTime,
+    end: s.endTime,
+    window: `${timeFmt(s.startTime)}-${timeFmt(s.endTime)}`,
+    price: clean(s.price?.total?.displayValue),
+    heldUntil: clean(r.expiryTime),
+    expired: !!r.expired,
+  }
+}
+
+export function toFulfillment(cart: any) {
+  const f = cart?.fulfillment || {}
+  return {
+    mode: modeOf(f.intent),
+    store: clean(f.accessPoint?.displayName),
+    reservation: toReservation(f),
+  }
+}
+
+function toSlots(slots: any) {
+  const ap = (slots?.accessPoints || [])[0] || {}
+  return {
+    mode: modeOf(ap.fulfillmentType || ap.cartFulfillmentOption),
+    store: clean(ap.displayName),
+    reservedSlotId: slots?.selectedSlotId || null,
+    days: (slots?.slotDays || []).map((d: any) => ({
+      date: d.day,
+      available: !!d.hasAvailableSlots,
+      slots: (d.eachDaySlots || []).map((s: any) => ({
+        slotId: s.id,
+        window: `${timeFmt(s.startTime)}-${timeFmt(s.endTime)}`,
+        start: s.startTime,
+        end: s.endTime,
+        available: !!s.available,
+        kind: clean(s.slotIndicator) || (/express/i.test(`${s.__typename} ${s.serviceType}`) ? 'express' : 'scheduled'),
+        price: clean(s.price?.total?.displayValue),
+        regularPrice: clean(s.price?.originaltotal?.displayValue || s.price?.baseFee?.displayValue),
+        expressFee: clean(s.price?.expressFee?.displayValue),
+      })),
+    })),
+  }
+}
+
+/** Open the cart and its "Reserve a time" panel; returns the panel's full getSlots data. */
+async function openSlotPanel(page: Page) {
+  const cart = await loadCart(page)
+  await signedInOrThrow(page)
+  const slotsRes = page.waitForResponse(r => isGetSlots(r.url()) && !isShortcut(r.url()), { timeout: 20000 })
+  const opened = await page.evaluate(() => {
+    const b = [...document.querySelectorAll('button')].find(x =>
+      ['View all slots', 'Change delivery method or slot'].includes(x.getAttribute('aria-label') || '')
+    ) as HTMLButtonElement | undefined
+    b?.click()
+    return !!b
+  })
+  if (!opened) {
+    slotsRes.catch(() => {})
+    throw new Error('Could not open the time-slot panel (the cart may be empty or the layout changed)')
+  }
+  const body: any = await (await slotsRes).json()
+  if (!body?.data?.slots) throw new Error(`Time slots not returned: ${JSON.stringify(body?.errors || body).slice(0, 300)}`)
+  await new Promise(r => setTimeout(r, 1200))
+  return { cart, slots: body.data.slots }
+}
+
+/** Switch the panel's Pickup / Delivery tab (only changes which slots are shown) and return that mode's slots. */
+async function panelMode(page: Page, current: any, mode: Mode) {
+  if (modeOf(((current?.accessPoints || [])[0] || {}).fulfillmentType) === mode) return current
+  const res = page.waitForResponse(r => isGetSlots(r.url()) && !isShortcut(r.url()), { timeout: 20000 })
+  const clicked = await page.evaluate((mode: string) => {
+    const b = [...document.querySelectorAll('button')].find(x => {
+      // Panel tabs are labelled "Pickup" / "Delivery from store" (+ ", selected"); the cart cards and the section
+      // heading ("pickup, All items available", "Pickup and delivery options heading") must not match.
+      const a = (x.getAttribute('aria-label') || '').toLowerCase().trim()
+      const rx = mode === 'pickup' ? /^pickup(, selected)?$/ : /^delivery( from store)?(, selected)?$/
+      return !!x.offsetParent && rx.test(a)
+    }) as HTMLButtonElement | undefined
+    b?.click()
+    return !!b
+  }, mode)
+  if (!clicked) {
+    res.catch(() => {})
+    throw new Error(`Could not switch the slot panel to ${mode}`)
+  }
+  const body: any = await (await res).json()
+  if (!body?.data?.slots) throw new Error(`${mode} slots not returned`)
+  await new Promise(r => setTimeout(r, 1200))
+  return body.data.slots
+}
+
+export async function getDeliverySlots(opts: { mode?: Mode; availableOnly?: boolean } = {}) {
+  return withPage(async page => {
+    const { cart, slots } = await openSlotPanel(page)
+    const data = toSlots(opts.mode ? await panelMode(page, slots, opts.mode) : slots)
+    if (opts.availableOnly !== false)
+      data.days = data.days.map((d: any) => ({ ...d, slots: d.slots.filter((s: any) => s.available) }))
+    return { current: toFulfillment(cart), ...data }
+  })
+}
+
+export async function reserveSlot(slotId: string, mode?: Mode) {
+  return withPage(async page => {
+    const opened = await openSlotPanel(page)
+    let slots = opened.slots
+    if (mode) slots = await panelMode(page, slots, mode)
+    const view = toSlots(slots)
+    const day = view.days.find((d: any) => d.slots.some((s: any) => s.slotId === slotId))
+    const slot = day?.slots.find((s: any) => s.slotId === slotId)
+    if (!day || !slot)
+      throw new Error(`Slot not found in the ${view.mode} slots. Get fresh slot ids with get_delivery_slots${mode ? '' : ' (pass mode if it is the other method)'}.`)
+    if (!slot.available) throw new Error(`That slot (${day.date} ${slot.window}) is no longer available`)
+    const [, m, d] = day.date.split('-').map(Number)
+    await page.evaluate((md: string) => {
+      const rx = new RegExp(`(^|\\s)${md}(\\s|$)`)
+      const b = [...document.querySelectorAll('button')].find(x => rx.test(x.getAttribute('aria-label') || '')) as HTMLButtonElement | undefined
+      b?.click()
+    }, `${m}/${d}`)
+    await new Promise(r => setTimeout(r, 1200))
+    const picked = await page.evaluate((id: string) => {
+      const label = document.querySelector(`label[for="slotradio-${CSS.escape(id)}"]`) as HTMLElement | null
+      label?.click()
+      return !!label
+    }, slotId)
+    if (!picked) throw new Error(`Could not find the ${day.date} ${slot.window} slot in the panel`)
+    await new Promise(r => setTimeout(r, 800))
+    const res = page.waitForResponse(r => /\/graphql\/reserveSlotMutation\//.test(r.url()), { timeout: 20000 })
+    const reserved = await page.evaluate(() => {
+      const b = [...document.querySelectorAll('button')].find(x => (x as HTMLElement).offsetParent && /^\s*reserve\s*$/i.test((x as HTMLElement).innerText)) as HTMLButtonElement | undefined
+      if (!b || b.disabled) return false
+      b.click()
+      return true
+    })
+    if (!reserved) {
+      res.catch(() => {})
+      throw new Error('The Reserve button was not available')
+    }
+    const body: any = await (await res).json()
+    if (body?.errors?.length) throw new Error(`Walmart.ca rejected the reservation: ${norm(body.errors[0]?.message)}`)
+    const now = toFulfillment(body?.data?.reserveSlot)
+    if (now.reservation?.slotId !== slotId) throw new Error('The reservation did not take (a different slot is reserved)')
+    return now
+  })
+}
+
+export async function setFulfillmentMode(mode: Mode) {
+  return withPage(async page => {
+    const cart = await loadCart(page)
+    await signedInOrThrow(page)
+    if (toFulfillment(cart).mode === mode) return { changed: false, ...toFulfillment(cart) }
+    const res = page.waitForResponse(r => /\/graphql\/updateFulfillmentOption\//.test(r.url()), { timeout: 20000 })
+    const clicked = await page.evaluate((mode: string) => {
+      const el = [...document.querySelectorAll('button, [role=radio], label, div')].find(e =>
+        (e.getAttribute('aria-label') || '').toLowerCase().startsWith(`${mode},`)
+      ) as HTMLElement | undefined
+      el?.click()
+      return !!el
+    }, mode)
+    if (!clicked) {
+      res.catch(() => {})
+      throw new Error(`Could not find the ${mode} option on the cart page (is the cart empty?)`)
+    }
+    const body: any = await (await res).json()
+    if (body?.errors?.length) throw new Error(`Walmart.ca rejected the change: ${norm(body.errors[0]?.message)}`)
+    const after = toFulfillment(body?.data?.updateFulfillmentOption)
+    if (after.mode !== mode) throw new Error(`The cart is still set to ${after.mode}`)
+    return { changed: true, ...after }
   })
 }

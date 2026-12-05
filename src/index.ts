@@ -9,8 +9,11 @@ import {
   getMyItems,
   getOrderDetails,
   getOrders,
+  getDeliverySlots,
   getProductDetails,
   removeFromCart,
+  reserveSlot,
+  setFulfillmentMode,
   searchProducts,
   sessionStatus,
 } from './walmart.js'
@@ -169,6 +172,54 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
   },
   async ({ product }) => run(() => removeFromCart(product))
+)
+
+const modeSchema = z.enum(['pickup', 'delivery'])
+
+server.registerTool(
+  'get_delivery_slots',
+  {
+    title: 'Walmart.ca pickup / delivery time slots',
+    description:
+      'Time slots for the signed-in cart, next 7 days: per day, each slot window, price (Walmart+ prices shown as $0 ' +
+      'with the regular price), kind (scheduled, or express/"now" options when Walmart offers them, usually same day) ' +
+      'and slotId. Also the cart\'s current mode, store and reserved slot. mode picks pickup or delivery slots ' +
+      '(default: the cart\'s current mode; viewing does not change the cart). The cart must have items.',
+    inputSchema: {
+      mode: modeSchema.optional().describe('pickup or delivery (default: current)'),
+      availableOnly: z.boolean().optional().describe('Only available slots (default true)'),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ mode, availableOnly }) => run(() => getDeliverySlots({ mode, availableOnly }))
+)
+
+server.registerTool(
+  'reserve_slot',
+  {
+    title: 'Reserve a Walmart.ca time slot',
+    description:
+      'Reserve a pickup or delivery time slot for the cart (slotId from get_delivery_slots; pass the same mode). ' +
+      'Reserving a slot of the other method also switches the cart to it. Walmart holds a reservation for a limited ' +
+      'time (heldUntil); it does not place an order.',
+    inputSchema: {
+      slotId: z.string().min(1).describe('slotId from get_delivery_slots'),
+      mode: modeSchema.optional().describe('The mode the slot was listed under, if not the current one'),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
+  async ({ slotId, mode }) => run(() => reserveSlot(slotId, mode))
+)
+
+server.registerTool(
+  'set_fulfillment_mode',
+  {
+    title: 'Switch Walmart.ca cart to pickup or delivery',
+    description: 'Switch the signed-in cart between pickup and delivery (without choosing a time). The cart must have items.',
+    inputSchema: { mode: modeSchema.describe('pickup or delivery') },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
+  async ({ mode }) => run(() => setFulfillmentMode(mode))
 )
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
