@@ -10,6 +10,7 @@ import {
   getOrderDetails,
   getOrders,
   getDeliverySlots,
+  getFlyer,
   getProductDetails,
   removeFromCart,
   reserveSlot,
@@ -172,6 +173,28 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
   },
   async ({ product }) => run(() => removeFromCart(product))
+)
+
+server.registerTool(
+  'get_flyer',
+  {
+    title: 'Walmart.ca weekly flyer',
+    description:
+      "Items in the current Walmart.ca flyers for the profile's store: name, brand, flyer price (e.g. \"$2.44\", " +
+      '"$3.97/lb", "From $9.97"), regular price, deal (e.g. Rollback), category, details and valid-to date. "id" is ' +
+      'the Walmart product id (works with add_to_cart / get_product_details). Defaults to the main weekly flyer; ' +
+      'others (Private Brands, Holiday Gifting, ...) are listed in "flyers". Filter by words in the name/description ' +
+      'or by category (as listed in "categories"). Cached for an hour.',
+    inputSchema: {
+      flyer: z.string().optional().describe('Flyer id or name from "flyers" (default: the main weekly flyer)'),
+      search: z.string().optional().describe('Only items whose name, brand or description contains all of these words'),
+      category: z.string().optional().describe('Only items in this category, e.g. "Produce", "Dairy", "Meat"'),
+      limit: z.number().int().min(1).max(300).optional().describe('Items to return (default 50)'),
+      offset: z.number().int().min(0).optional().describe('Skip this many matching items'),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async args => run(() => getFlyer(args))
 )
 
 const modeSchema = z.enum(['pickup', 'delivery'])

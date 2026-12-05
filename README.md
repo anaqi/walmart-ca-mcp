@@ -18,6 +18,7 @@ products and read product details through a real Chrome browser with a persisten
 | `get_cart` | Items in the signed-in cart: id, name, quantity, price, line total, seller, plus item count, subtotal and fees, and the current pickup/delivery mode, store and reserved time slot. Saved-for-later items are not included. |
 | `add_to_cart` | Add a product (by id or URL) to the cart, `quantity` 1-12, added to any quantity already there. Returns the cart line and new subtotal. |
 | `remove_from_cart` | Remove a product (all units) from the cart. Saved-for-later items are never touched. |
+| `get_flyer` | Current flyer items for the profile's store (main weekly flyer by default; Private Brands, Holiday Gifting, ... via `flyer`): name, brand, flyer price ("$2.44", "$3.97/lb", "From $9.97"), regular price, deal (e.g. Rollback), category, details, valid-to date. `id` is the Walmart product id, so items go straight into `add_to_cart`. Filter by `search` words or `category`. Cached for an hour. |
 | `get_delivery_slots` | Pickup or delivery time slots for the next 7 days: window, price (Walmart+ prices as $0 with the regular price), kind (scheduled, or express / "now" options when offered, usually same day) and `slotId`; plus the current mode and reservation. Viewing the other mode does not change the cart. |
 | `reserve_slot` | Reserve a slot by `slotId` (pass `mode` if it was listed under the other method; that also switches the cart). Walmart holds it until `heldUntil`. |
 | `set_fulfillment_mode` | Switch the cart between `pickup` and `delivery`. |
@@ -121,6 +122,9 @@ the account menu shows you are signed in, and the session stays in the profile. 
 
 Purchase history: the orders page makes its own history request; further pages and filters repeat that request from
 inside the page with a new cursor or filter, the same way the site's "Next page" does.
+
+The flyer is Walmart's embedded Flipp flyer: the flyer page lists the store's current flyers, and items come from
+the same flyer service with the public token the page uses (cached for an hour, so repeat searches skip the browser).
 
 Time slots come from the cart's "Reserve a time" panel; reserving clicks the slot and the panel's Reserve button.
 The cart must have items for pickup/delivery options to show.

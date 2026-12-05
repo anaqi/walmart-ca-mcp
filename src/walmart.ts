@@ -790,3 +790,134 @@ export async function setFulfillmentMode(mode: Mode) {
     return { changed: true, ...after }
   })
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Weekly flyer. walmart.ca/en/flyer embeds Flipp: it lists the current flyers for the profile's store
+// (dam.flippenterprise.net/hosted/publications/walmartcanada?...store_code=...) and loads each flyer's items from
+// /hosted/publication/<id>/products. We let the page make the first calls (so the store is the profile's), reuse the
+// public access token it uses, and cache flyer data for an hour. Item "sku" is the Walmart product id.
+
+const FLIPP = 'https://dam.flippenterprise.net/hosted'
+const FLYER_TTL_MS = 60 * 60 * 1000
+let flyerIndex: { at: number; token: string; store: string | null; flyers: any[] } | null = null
+const flyerItems = new Map<number, { at: number; items: any[] }>()
+
+async function loadFlyerIndex() {
+  if (flyerIndex && Date.now() - flyerIndex.at < FLYER_TTL_MS) return flyerIndex
+  return withPage(async page => {
+    const pubs = page.waitForResponse(r => /\/hosted\/publications\/walmartcanada/.test(r.url()), { timeout: 45000 })
+    const storeRes = page
+      .waitForResponse(r => /\/hosted\/store\/walmartcanada/.test(r.url()), { timeout: 45000 })
+      .then(r => r.json())
+      .catch(() => null)
+    await page.goto(`${BASE_URL}/${LANG}/flyer`, { waitUntil: 'domcontentloaded' })
+    let res
+    try {
+      res = await pubs
+    } catch {
+      if (await isChallenge(page)) throw new ChallengeError(page.url())
+      throw new Error('The flyer did not load (the flyer page may have changed)')
+    }
+    const token = new URL(res.url()).searchParams.get('access_token') || ''
+    const flyers = ((await res.json()) as any[]) || []
+    const store: any = await storeRes
+    flyerIndex = {
+      at: Date.now(),
+      token,
+      store: store ? [clean(store.name), clean(store.city)].filter(Boolean).join(', ') || null : null,
+      flyers,
+    }
+    return flyerIndex
+  })
+}
+
+async function loadFlyerItems(id: number, token: string) {
+  const cached = flyerItems.get(id)
+  if (cached && Date.now() - cached.at < FLYER_TTL_MS) return cached.items
+  const url = `${FLIPP}/publication/${id}/products?display_type=all&locale=${LANG}&access_token=${encodeURIComponent(token)}`
+  const r = await fetch(url)
+  if (!r.ok) throw new Error(`Flyer ${id} items failed to load (HTTP ${r.status})`)
+  const seen = new Set<string>()
+  const items = ((await r.json()) as any[])
+    .filter(x => x?.item_type !== 5) // 5 = banners, not products
+    .filter(x => {
+      // the same item is often printed on more than one page
+      const key = `${x.sku || ''}|${norm(x.name)}|${x.price_text || ''}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+  flyerItems.set(id, { at: Date.now(), items })
+  return items
+}
+
+function flyerPrice(x: any): string | null {
+  const pre = norm(x.pre_price_text)
+  const price = norm(x.price_text)
+  const post = norm(x.post_price_text)
+  if (!price && !pre && !post) return null
+  const amount = price ? (/^[\d.,]+$/.test(price) ? `$${price}` : price) : ''
+  if (/^\/?(lb|kg|ea|each)$/i.test(post)) return `${pre ? pre + ' ' : ''}${amount}/${post.replace(/^\//, '')}`
+  return [pre, amount, post].filter(Boolean).join(' ')
+}
+
+const money = (v: unknown) => (v == null || v === '' ? null : /^[\d.,]+$/.test(String(v)) ? `$${v}` : String(v))
+
+export async function getFlyer(opts: { flyer?: string; search?: string; category?: string; limit?: number; offset?: number } = {}) {
+  const idx = await loadFlyerIndex()
+  const flyers = idx.flyers.map(f => ({
+    id: f.id,
+    name: clean(f.external_display_name) || clean(f.name),
+    type: clean(f.flyer_type),
+    validFrom: clean(f.valid_from),
+    validTo: clean(f.valid_to),
+  }))
+  if (!flyers.length) throw new Error('No current flyers found for this store')
+  let chosen = flyers.find(f => f.type === 'groceryflyer' && /^flyer$/i.test(f.name || '')) || flyers[0]
+  if (opts.flyer) {
+    const q = opts.flyer.trim().toLowerCase()
+    const hit = flyers.find(f => String(f.id) === q) || flyers.find(f => (f.name || '').toLowerCase().includes(q))
+    if (!hit) throw new Error(`No flyer matching "${opts.flyer}". Available: ${flyers.map(f => `${f.name} (${f.id})`).join(', ')}`)
+    chosen = hit
+  }
+  const raw = await loadFlyerItems(chosen.id, idx.token)
+  const counts = new Map<string, number>()
+  for (const x of raw) for (const c of x.categories || []) counts.set(c, (counts.get(c) || 0) + 1)
+  let items = raw
+  if (opts.category) {
+    const c = opts.category.toLowerCase()
+    items = items.filter(x => (x.categories || []).some((k: string) => k.toLowerCase().includes(c)))
+  }
+  if (opts.search) {
+    const words = opts.search.toLowerCase().split(/\s+/).filter(Boolean)
+    items = items.filter(x => {
+      const hay = `${x.name} ${x.brand || ''} ${x.description || ''}`.toLowerCase()
+      return words.every(w => hay.includes(w))
+    })
+  }
+  const limit = Math.min(300, Math.max(1, Math.floor(opts.limit ?? 50)))
+  const offset = Math.max(0, Math.floor(opts.offset ?? 0))
+  return {
+    store: idx.store,
+    flyer: chosen,
+    flyers,
+    categories: [...counts].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count })),
+    matching: items.length,
+    offset,
+    items: items.slice(offset, offset + limit).map(x => ({
+      id: clean(x.sku) || null,
+      name: norm(x.name),
+      brand: clean(x.brand),
+      price: flyerPrice(x),
+      regularPrice: money(x.original_price),
+      deal: clean(x.sale_story),
+      details: clean(String(x.description || '').split('\n')[0]),
+      category: (x.categories || [])[0] || null,
+      validTo: clean(x.valid_to),
+      inStoreOnly: !!x.in_store_only,
+      page: x.page ?? null,
+      url: x.sku ? `${BASE_URL}/${LANG}/ip/${x.sku}` : clean(x.item_web_url),
+      image: clean(x.image_url),
+    })),
+  }
+}
