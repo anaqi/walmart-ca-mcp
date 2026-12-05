@@ -205,7 +205,9 @@ Example: *"Which of my usuals are on sale?"* → `get_my_deals {}` → list `onS
 | `quantity` | 1-12, default 1; **adds** to any quantity already in the cart |
 
 Returns `added`, `quantityInCart`, the cart `line`, and the new `cart` count and subtotal. Fails clearly if the item
-is out of stock or not sold online.
+is out of stock or not sold online. Some items (e.g. medication) make Walmart show a confirmation pop-up first ("Need
+to talk to a pharmacist?"); the tool confirms it and returns its text as `notice` - pass that on to the person. Any
+other kind of pop-up comes back as an error quoting it.
 
 ### `set_cart_quantity` *(changes the cart)*
 | Input | Notes |

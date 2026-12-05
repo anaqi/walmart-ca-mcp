@@ -267,15 +267,75 @@ async function signedInOrThrow(page: Page) {
 }
 
 /** Click a button and wait for the cart mutation it triggers. Throws if the site reports errors. */
-async function clickAndWaitForUpdate(page: Page, click: () => Promise<boolean>, what: string) {
-  const res = page.waitForResponse(isUpdateItems, { timeout: 20000 })
+/**
+ * Look for a confirmation pop-up Walmart shows before some items go in the cart (e.g. medication: "Need to talk to a
+ * pharmacist? ... Cancel / Add to cart"). The cookie banner is ignored. Returns the dialog text and whether it has its
+ * own "Add to cart" button.
+ */
+async function cartDialog(page: Page): Promise<{ text: string; canConfirm: boolean } | null> {
+  return page
+    .evaluate(() => {
+      const dialogs = [...document.querySelectorAll('[role=dialog], [aria-modal=true]')].filter(
+        d => (d as HTMLElement).offsetParent && !/your data, your choice/i.test((d as HTMLElement).innerText)
+      ) as HTMLElement[]
+      const d = dialogs.find(x => x.querySelector('button'))
+      if (!d) return null
+      const confirm = [...d.querySelectorAll('button')].some(b => (b as HTMLElement).offsetParent && /^\s*add to cart\s*$/i.test(b.innerText))
+      return { text: d.innerText.replace(/\s+/g, ' ').trim().slice(0, 400), canConfirm: confirm }
+    })
+    .catch(() => null)
+}
+
+async function confirmCartDialog(page: Page) {
+  return page.evaluate(() => {
+    const dialogs = [...document.querySelectorAll('[role=dialog], [aria-modal=true]')].filter(
+      d => (d as HTMLElement).offsetParent && !/your data, your choice/i.test((d as HTMLElement).innerText)
+    )
+    for (const d of dialogs) {
+      const b = [...d.querySelectorAll('button')].find(x => (x as HTMLElement).offsetParent && /^\s*add to cart\s*$/i.test(x.innerText)) as
+        | HTMLButtonElement
+        | undefined
+      if (b && !b.disabled) {
+        b.click()
+        return true
+      }
+    }
+    return false
+  })
+}
+
+/**
+ * Click a button and wait for the cart mutation it triggers. Throws if the site reports errors. If Walmart shows a
+ * confirmation pop-up with its own "Add to cart" (medication notice), confirm it and return its text as a notice; any
+ * other pop-up is reported as an error with its text instead of timing out.
+ */
+async function clickAndWaitForUpdate(page: Page, click: () => Promise<boolean>, what: string): Promise<string | null> {
+  const res = page.waitForResponse(isUpdateItems, { timeout: 30000 })
   if (!(await click())) {
     res.catch(() => {})
     throw new Error(`Could not find the ${what} button`)
   }
+  let notice: string | null = null
+  let settled = false
+  res.then(() => (settled = true), () => (settled = true))
+  const started = Date.now()
+  while (!settled && Date.now() - started < 30000) {
+    await new Promise(r => setTimeout(r, 700))
+    if (settled) break
+    const dlg = await cartDialog(page)
+    if (!dlg) continue
+    if (dlg.canConfirm && !notice) {
+      notice = dlg.text.replace(/\s*Cancel\s+Add to cart\s*$/i, '')
+      await confirmCartDialog(page)
+    } else if (!dlg.canConfirm && Date.now() - started > 4000) {
+      res.catch(() => {})
+      throw new Error(`Walmart.ca asked for something before adding the item: "${dlg.text}"`)
+    }
+  }
   const body: any = await (await res).json().catch(() => null)
   if (body?.errors?.length) throw new Error(`Walmart.ca rejected the change: ${norm(body.errors[0]?.message) || 'unknown error'}`)
   await new Promise(r => setTimeout(r, 800 + Math.random() * 700))
+  return notice
 }
 
 export async function getCart() {
@@ -298,9 +358,10 @@ export async function addToCart(idOrUrl: string, quantity = 1) {
     await new Promise(r => setTimeout(r, 1000))
 
     let clicks = qty
+    const notices: string[] = []
     const added = await page.evaluate(() => !!document.querySelector('button[data-automation-id="atc"]'))
     if (added) {
-      await clickAndWaitForUpdate(
+      const n = await clickAndWaitForUpdate(
         page,
         () =>
           page.evaluate(() => {
@@ -311,11 +372,12 @@ export async function addToCart(idOrUrl: string, quantity = 1) {
           }),
         'Add to cart'
       )
+      if (n) notices.push(n)
       clicks--
     }
     // Further units (or the item was already in the cart): the product's own "Increase quantity" button.
     for (let i = 0; i < clicks; i++) {
-      await clickAndWaitForUpdate(
+      const n = await clickAndWaitForUpdate(
         page,
         () =>
           page.evaluate((name: string) => {
@@ -329,12 +391,19 @@ export async function addToCart(idOrUrl: string, quantity = 1) {
           }, name),
         added || i > 0 ? 'Increase quantity' : 'Add to cart (the item may be out of stock or not sold online)'
       )
+      if (n && !notices.includes(n)) notices.push(n)
     }
 
     const cart = toCart(await loadCart(page))
     const line = cart.items.find(l => l.id === (product.usItemId || id))
     if (!line) throw new Error('The item did not appear in the cart')
-    return { added: name, quantityInCart: line.quantity, line, cart: { itemCount: cart.itemCount, subtotal: cart.subtotal } }
+    return {
+      added: name,
+      quantityInCart: line.quantity,
+      line,
+      cart: { itemCount: cart.itemCount, subtotal: cart.subtotal },
+      ...(notices.length ? { notice: notices.join(' | ') } : {}),
+    }
   })
 }
 
