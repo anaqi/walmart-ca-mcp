@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
 import { ChallengeError, shutdown } from './browser.js'
-import { getProductDetails, searchProducts, sessionStatus } from './walmart.js'
+import { addToCart, getCart, getProductDetails, removeFromCart, searchProducts, sessionStatus } from './walmart.js'
 
 const server = new McpServer({ name: 'walmart-ca', version: '0.1.0' })
 
@@ -63,6 +63,46 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async () => run(() => sessionStatus())
+)
+
+server.registerTool(
+  'get_cart',
+  {
+    title: 'Walmart.ca cart',
+    description:
+      'List the items in the signed-in Walmart.ca cart: product id, name, quantity, price, line total and seller, ' +
+      'plus item count, subtotal and fees. Saved-for-later items are not included. Needs a signed-in profile.',
+    inputSchema: {},
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async () => run(() => getCart())
+)
+
+server.registerTool(
+  'add_to_cart',
+  {
+    title: 'Add to Walmart.ca cart',
+    description:
+      'Add a product to the signed-in Walmart.ca cart (adds to any quantity already there). Does not check out or ' +
+      'place an order. Returns the cart line and the new subtotal. Needs a signed-in profile.',
+    inputSchema: {
+      product: z.string().min(1).describe('Product id from search_products or a walmart.ca/en/ip/... URL'),
+      quantity: z.number().int().min(1).max(12).optional().describe('Units to add (default 1)'),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  },
+  async ({ product, quantity }) => run(() => addToCart(product, quantity ?? 1))
+)
+
+server.registerTool(
+  'remove_from_cart',
+  {
+    title: 'Remove from Walmart.ca cart',
+    description: 'Remove a product (all units) from the signed-in Walmart.ca cart. Saved-for-later items are not touched.',
+    inputSchema: { product: z.string().min(1).describe('Product id (as in get_cart) or walmart.ca product URL') },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+  },
+  async ({ product }) => run(() => removeFromCart(product))
 )
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {

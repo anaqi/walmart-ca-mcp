@@ -12,9 +12,13 @@ products and read product details through a real Chrome browser with a persisten
 |---|---|
 | `search_products` | Search Walmart.ca. Returns id, name, brand, price and was-price (CAD), stock, rating, seller (Walmart or marketplace), badges, delivery estimate, URL and image. Sponsored listings are excluded unless `includeSponsored` is true. Supports `page` and `limit`. |
 | `get_product_details` | One product by id or walmart.ca URL: price, stock, seller, category, highlights, description, specifications, variants and images. |
+| `get_cart` | Items in the signed-in cart: id, name, quantity, price, line total, seller, plus item count, subtotal and fees. Saved-for-later items are not included. |
+| `add_to_cart` | Add a product (by id or URL) to the cart, `quantity` 1-12, added to any quantity already there. Returns the cart line and new subtotal. |
+| `remove_from_cart` | Remove a product (all units) from the cart. Saved-for-later items are never touched. |
 | `session_status` | Whether the site is reachable, whether the bot check is blocking, whether the profile is signed in, and which store prices are shown for. Returns no account details. |
 
-All tools are read-only. Prices depend on the store / postal code selected in the profile (`store` in each result).
+The cart tools need a signed-in profile (see [Signing in](#signing-in-optional)). There is **no checkout or order tool**:
+the server can fill a cart, but placing the order stays with you. Other tools are read-only. Prices depend on the store / postal code selected in the profile (`store` in each result).
 
 ## Why a real browser, and why rebrowser
 
@@ -82,8 +86,8 @@ On a machine without a display, run it under `xvfb-run`, or set `HEADLESS=true` 
 
 ## Signing in (optional)
 
-Search and product details work without an account. Signing in is the base for account features (orders, lists)
-and can also lower the chance of challenges.
+Search and product details work without an account. The cart tools need one, and signing in can also lower the
+chance of challenges.
 
 Stop the server first (Chrome locks the profile), then:
 
@@ -108,6 +112,10 @@ the account menu shows you are signed in, and the session stays in the profile. 
 | `LOGIN_TIMEOUT_MS` | `1800000` | How long `login` waits for you to sign in. |
 
 ## How it works
+
+Cart changes click the site's own buttons ("Add to cart", "Increase quantity", "Remove") and wait for the
+cart update Walmart.ca sends in response, then re-read the cart to confirm. The cart itself is read from the data
+the cart page loads, so results are the same as what you see on walmart.ca.
 
 Product data comes from the JSON that Walmart.ca embeds in each page (`__NEXT_DATA__`), not from scraping the
 layout, so small visual changes do not break it. Each tool call opens a tab in the shared browser, reads the page
