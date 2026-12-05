@@ -1,0 +1,273 @@
+# walmart-ca-mcp tool guide
+
+A reference for AI assistants using this server: what each tool does, its inputs, what comes back, and how the tools
+combine. All prices are in CAD, for the store shown in the results.
+
+## Ground rules
+
+- **There is no checkout.** No tool places an order or pays. The assistant can fill a cart and reserve a time slot;
+  the person checks out on walmart.ca or in the app.
+- **Read tools are safe to call freely**, but every call drives a real browser (a few seconds each; the first call
+  after 10 idle minutes takes longer while Chrome starts). Avoid bursts of dozens of calls.
+- **Write tools change the real account**: `add_to_cart`, `set_cart_quantity`, `remove_from_cart`, `reserve_slot`,
+  `set_fulfillment_mode`. Do them when the person asked for them, and say what changed.
+- **Product ids are shared across tools.** An `id` from search, My Items, the flyer, deals, an order or the cart can be
+  passed to `get_product_details`, `add_to_cart`, `set_cart_quantity` and `remove_from_cart`.
+- **Errors are plain sentences** ("Product X is not in the cart", "Unknown category ... Available: ..."). Read them and
+  adjust; most list the valid values.
+- If a tool says Walmart showed its **"Press & Hold" bot check**, or that the profile is **not signed in**, stop and tell
+  the person: a human has to sign in or complete the check in the login browser.
+
+## Tools at a glance
+
+| Area | Tool | Changes the account? |
+|---|---|---|
+| Products | `search_products`, `get_product_details` | no |
+| Account | `session_status`, `get_my_items` | no |
+| Orders | `get_orders`, `get_order_details`, `track_order` | no |
+| Flyer & deals | `get_flyer`, `get_my_deals` | no |
+| Cart | `get_cart` | no |
+| Cart | `add_to_cart`, `set_cart_quantity`, `remove_from_cart` | **yes** |
+| Pickup / delivery | `get_delivery_slots` | no |
+| Pickup / delivery | `reserve_slot`, `set_fulfillment_mode` | **yes** |
+
+---
+
+## Products
+
+### `search_products`
+Search Walmart.ca like the search bar.
+
+| Input | Type | Notes |
+|---|---|---|
+| `query` | string, required | e.g. `"oat milk"` |
+| `page` | 1-25 | results page |
+| `limit` | 1-48 | default 20 |
+| `includeSponsored` | boolean | default false (ads left out) |
+
+Returns `totalResults`, `totalPages`, `store`, and `items[]`: `id`, `name`, `brand`, `price`, `wasPrice`, `unitPrice`
+(e.g. "21.0 ¢/100ml"), `savings`, `availability`, `rating`, `reviews`, `soldBy` ("Walmart" or "Marketplace seller"),
+`sponsored`, `badges` (e.g. "Rollback", "Best seller"), `delivery` (e.g. "Delivery, tomorrow"), `url`, `image`.
+
+Example: *"Find unsalted butter under $6"* → `search_products {"query": "unsalted butter", "limit": 10}`, then compare
+`price` / `unitPrice` and prefer `soldBy: "Walmart"` for grocery delivery.
+
+### `get_product_details`
+Everything about one product.
+
+| Input | Notes |
+|---|---|
+| `product` | id or walmart.ca product URL |
+
+Returns `name`, `brand`, `model`, `upc`, `price`, `priceValue` (number), `wasPrice`, `unitPrice`, `availability`,
+`rating`, `reviews`, `soldBy`, `category` path, `highlights`, `description`, `specifications[]` (name/value),
+`variants[]` (e.g. size or count options, each with `productIds`), `images[]`, `url`, `store`.
+
+Example: *"Is the Bounty 8-pack the 2-ply kind?"* → `get_product_details {"product": "6000208927738"}` and read
+`specifications`.
+
+---
+
+## Account
+
+### `session_status`
+Health check: `reachable`, `challenged` (bot check showing), `signedIn`, `store` (store / postal code the prices are
+for). Returns no personal details. Use it first when other tools fail.
+
+### `get_my_items`
+The account's **My Items** page: products bought before (up to 300), with current price and how often bought.
+
+| Input | Notes |
+|---|---|
+| `category` | a tab such as `"Grocery"`, `"Baby"`, `"Household supplies"` (case-insensitive; the list comes back in `categories`) |
+| `search` | words that must all appear in the name, e.g. `"milk"` |
+| `inStockOnly` | leave out out-of-stock items |
+| `limit` / `offset` | default 50, max 300 |
+
+Each item: `id`, `name`, `price`, `wasPrice`, `unitPrice`, `priceNote` (sold by weight), `availability`, `inStock`,
+`purchased` (e.g. "Bought 5+ times"), `soldBy`, `url`, `image`.
+
+Examples:
+- *"What baby food do we usually get?"* → `get_my_items {"category": "Baby"}`
+- *"Add my usual milk"* → `get_my_items {"search": "milk", "inStockOnly": true}` → pick the one with the highest
+  `purchased` → `add_to_cart`.
+
+---
+
+## Orders
+
+### `get_orders`
+Purchase history, newest first.
+
+| Input | Notes |
+|---|---|
+| `limit` | 1-100, default 10 (the site shows 5 per page; the tool pages for you) |
+| `filter` | one id from `filters`: `last-3-months`, `last-6-months`, `year-0` (this year), `year-1` (last year), ... `returned`, `in-store` |
+| `search` | item name, e.g. `"samosa"` |
+
+Each order: `orderId`, `date`, `title`, `total`, `itemCount`, `inStore`, and `fulfillment[]` per delivery/pickup group:
+`type` (e.g. "Delivery \| Express delivery"), `status` (e.g. DELIVERED, CANCELED), `statusText`, `items[]` (name,
+quantity). These item lists are **as ordered**; use `get_order_details` for what actually arrived.
+
+### `get_order_details`
+One order in full (`orderId` from `get_orders`).
+
+Returns `shipments[]` with `type`, `status`, `deliveryDate`, `summary` (e.g. "7 items received", "1 unavailable item")
+and `items[]`: `id`, `name`, `quantity`, `lineTotal`, `status`, `charged`, and sometimes `refunded` / `substitution` /
+`weight`. Item `status` is one of:
+
+| status | meaning |
+|---|---|
+| Received | delivered as ordered |
+| Received (price adjusted to actual weight) | weighed items (meat, produce) |
+| Substitute received | a replacement was sent (`substitution`: "approved" etc.); Walmart does not say which item it replaced |
+| Refunded (no need to return) | refunded, keep the item |
+| Unavailable (not charged) | not delivered, `charged: false` |
+
+Plus `subtotal`, `savings`, `fees[]`, `tax`, `tip`, `total`. Payment card and delivery address are never returned.
+
+Examples:
+- *"What did the last order cost and was anything missing?"* → `get_orders {"limit": 1}` → `get_order_details` →
+  report `total` and any item with `charged: false`.
+- *"Reorder last week's groceries"* → `get_order_details` → `add_to_cart` each item whose status starts with "Received"
+  (skip unavailable ones, or search for an alternative).
+
+### `track_order`
+Live status of orders in progress.
+
+| Input | Notes |
+|---|---|
+| `orderId` | optional; without it, tracks every order not yet delivered among the 10 most recent |
+
+Returns `orders[]` → `shipments[]`: `status`, `message` (e.g. "Arriving by 3:40pm"), `steps[]` (Placed / Preparing /
+On the way / Delivered, with `current`), `window`, `delayed`, `wasDelayed`, `live` (driver header when Walmart shows
+one), `tracking` (carrier number and URL for shipped items), `canChangeSlot`, `canCancel`. With nothing in progress it
+returns `orders: []` and a `lastOrder` summary.
+
+Example: *"Where's my Walmart order?"* → `track_order {}`.
+
+---
+
+## Flyer & deals
+
+### `get_flyer`
+Current flyers for the store (the main weekly flyer runs Thursday to Wednesday; others such as Private Brands, Holiday
+Gifting and Toy Shop are listed in `flyers`). Cached for an hour, so repeat calls are fast.
+
+| Input | Notes |
+|---|---|
+| `flyer` | id or name from `flyers`, e.g. `"toy"` (default: main weekly flyer) |
+| `search` | words in name, brand or description |
+| `category` | e.g. `"Produce"`, `"Dairy"`, `"Meat"`, `"Core Grocery"` (counts in `categories`) |
+| `limit` / `offset` | default 50, max 300 |
+
+Each item: `id` (Walmart product id), `name`, `brand`, `price` (e.g. "$2.44", "$3.97/lb", "From $9.97"),
+`regularPrice`, `deal` (e.g. "Rollback"), `details` (size, e.g. "Each. 725 g."), `category`, `validTo`,
+`inStoreOnly`, `page`, `url`, `image`.
+
+Examples:
+- *"What meat is on sale this week?"* → `get_flyer {"category": "meat"}`
+- *"Any deals on coffee?"* → `get_flyer {"search": "coffee"}`
+
+### `get_my_deals`
+Which of the person's usual items (My Items) are in any current flyer.
+
+| Input | Notes |
+|---|---|
+| `includePossible` | default true |
+
+Returns `onSale[]` (exact product matches, most-bought first) and `possibleMatches[]` (same brand and product type,
+e.g. a flyer "Sealtest 5% or 10% cream" vs a usual "Sealtest 18% Table Cream"; confirm before treating as a deal).
+Each entry: `flyer`, `flyerItem`, `flyerPrice`, `regularPrice`, `deal`, `validTo`, `flyerItemId`, and `myItem`
+(`id`, `name`, `currentPrice`, `purchased`, `inStock`). Takes 15-20 s the first time.
+
+Example: *"Which of my usuals are on sale?"* → `get_my_deals {}` → list `onSale` with savings
+(`regularPrice` − `flyerPrice`), then offer to add them.
+
+---
+
+## Cart
+
+### `get_cart`
+`items[]` (`id`, `name`, `quantity`, `price`, `lineTotal`, `soldBy`, `maxQuantity`, `url`), `itemCount`, `subtotal`,
+`fees[]`, `taxes`, and `fulfillment`: `mode` (pickup / delivery), `store`, `reservation` (reserved `window`, `start`,
+`end`, `price`, `heldUntil`, `expired`). Saved-for-later items are not included.
+
+### `add_to_cart` *(changes the cart)*
+| Input | Notes |
+|---|---|
+| `product` | id or URL |
+| `quantity` | 1-12, default 1; **adds** to any quantity already in the cart |
+
+Returns `added`, `quantityInCart`, the cart `line`, and the new `cart` count and subtotal. Fails clearly if the item
+is out of stock or not sold online.
+
+### `set_cart_quantity` *(changes the cart)*
+| Input | Notes |
+|---|---|
+| `product` | id of an item already in the cart |
+| `quantity` | 0-12, exact; 0 removes it |
+
+Use this instead of `add_to_cart` when the person says "make it 2".
+
+### `remove_from_cart` *(changes the cart)*
+`product` → removes all units. Saved-for-later items are never touched.
+
+Example flow, *"Add 2 of my usual cream and drop the butter"*:
+1. `get_my_items {"search": "cream"}` → id of the most-bought cream
+2. `add_to_cart {"product": "<id>", "quantity": 2}`
+3. `get_cart {}` → find the butter's id → `remove_from_cart {"product": "<id>"}`
+4. Report the new subtotal.
+
+---
+
+## Pickup / delivery and time slots
+
+The cart must contain items for these to work.
+
+### `get_delivery_slots`
+| Input | Notes |
+|---|---|
+| `mode` | `pickup` or `delivery` (default: the cart's current mode; viewing the other mode does not change the cart) |
+| `date` | `YYYY-MM-DD`, `today` or `tomorrow` |
+| `earliest` / `latest` | times like `"10am"`, `"2:30pm"`, `"14:00"` |
+| `days` | without `date`: days from the first bookable day, default 3 (Walmart lists 7) |
+| `availableOnly` | default true |
+
+Returns `current` (mode, store, reservation), `mode`, `store`, `showing` (dates), `allDates`, and `days[]` →
+`slots[]`: `slotId`, `window` (e.g. "10am-12pm"), `start`, `end`, `available`, `kind` ("scheduled", or express /
+same-day options when Walmart offers them, usually during the day), `price` (Walmart+ members see "$0"),
+`regularPrice`, `expressFee`. Delivery windows are 2 hours; pickup windows are 1 hour.
+
+### `reserve_slot` *(changes the account)*
+| Input | Notes |
+|---|---|
+| `slotId` | from `get_delivery_slots` (ids change; fetch fresh ones) |
+| `mode` | pass the mode the slot was listed under if it is not the current one; reserving switches the cart to it |
+
+Returns the cart's `mode`, `store`, and `reservation` with `heldUntil`. **Walmart holds a reservation for about 30
+minutes**; it is released if the person does not check out by then. Switching pickup/delivery also drops it.
+
+### `set_fulfillment_mode` *(changes the account)*
+`mode`: `pickup` or `delivery`. Returns `changed` and the new state. Drops any reservation.
+
+Example, *"Book delivery tomorrow around 10"*:
+1. `get_delivery_slots {"date": "tomorrow", "earliest": "9am", "latest": "1pm"}`
+2. pick the `10am-12pm` slot → `reserve_slot {"slotId": "<slotId>"}`
+3. Tell the person the window and that it is held until `heldUntil`, so they should check out before then.
+
+---
+
+## Worked scenarios
+
+**Weekly shop from deals:** `get_my_deals` → show `onSale` with savings → on approval `add_to_cart` each → `get_cart`
+for the subtotal → `get_delivery_slots {"date": "tomorrow"}` → `reserve_slot` → "Cart is $X with a 10am-12pm window
+held until 11:21pm; check out in the app."
+
+**Something went wrong with an order:** `get_orders {"limit": 5}` → `get_order_details` on the order → list items with
+status Unavailable / Substitute received / Refunded and the `total`.
+
+**Price check:** `search_products {"query": "..."}` or `get_flyer {"search": "..."}` → compare `price`, `unitPrice`
+and `regularPrice`; mention if it is a flyer price valid until `validTo`.
+
+**Is it arriving today?** `track_order {}` → `message` and `window`; if `delayed`, say so.

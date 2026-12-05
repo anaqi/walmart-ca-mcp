@@ -8,6 +8,8 @@ products and read product details through a real Chrome browser with a persisten
 
 ## Tools
 
+Full reference with inputs, outputs and example flows for AI assistants: [docs/TOOLS.md](docs/TOOLS.md).
+
 | Tool | What it does |
 |---|---|
 | `search_products` | Search Walmart.ca. Returns id, name, brand, price and was-price (CAD), stock, rating, seller (Walmart or marketplace), badges, delivery estimate, URL and image. Sponsored listings are excluded unless `includeSponsored` is true. Supports `page` and `limit`. |
