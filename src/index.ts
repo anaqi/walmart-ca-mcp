@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
 import { ChallengeError, shutdown } from './browser.js'
-import { addToCart, getCart, getProductDetails, removeFromCart, searchProducts, sessionStatus } from './walmart.js'
+import { addToCart, getCart, getMyItems, getProductDetails, removeFromCart, searchProducts, sessionStatus } from './walmart.js'
 
 const server = new McpServer({ name: 'walmart-ca', version: '0.1.0' })
 
@@ -63,6 +63,26 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async () => run(() => sessionStatus())
+)
+
+server.registerTool(
+  'get_my_items',
+  {
+    title: 'Walmart.ca My Items',
+    description:
+      'Products the signed-in account has bought before (Walmart.ca "My Items" / reorder page): current price, ' +
+      'unit price, stock and how often bought (e.g. "Bought 5+ times"). Filter by category (as listed in ' +
+      '"categories"), by words in the name, or to in-stock items. Use add_to_cart with an item id to reorder.',
+    inputSchema: {
+      category: z.string().optional().describe('Category tab, e.g. "Grocery" or "Baby" (default All)'),
+      search: z.string().optional().describe('Only items whose name contains all of these words'),
+      inStockOnly: z.boolean().optional().describe('Leave out out-of-stock items'),
+      limit: z.number().int().min(1).max(300).optional().describe('Items to return (default 50)'),
+      offset: z.number().int().min(0).optional().describe('Skip this many matching items (for paging)'),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async args => run(() => getMyItems(args))
 )
 
 server.registerTool(

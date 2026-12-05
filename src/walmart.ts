@@ -345,3 +345,86 @@ export async function removeFromCart(idOrUrl: string) {
     return { removed: line.name, cart: { itemCount: after.itemCount, subtotal: after.subtotal } }
   })
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// My Items (/en/my-items): products the account has bought before, server-rendered into __NEXT_DATA__ (all of them,
+// up to the site's batch of 300). Category tabs are the ?filter=<name> query parameter.
+
+export interface MyItem {
+  id: string
+  name: string
+  price: string | null
+  wasPrice: string | null
+  unitPrice: string | null
+  priceNote: string | null
+  availability: string | null
+  inStock: boolean
+  purchased: string | null
+  soldBy: string | null
+  url: string
+  image: string | null
+}
+
+function toMyItem(p: any): MyItem {
+  const pi = p.priceInfo || {}
+  const id = p.usItemId || p.id
+  const path = typeof p.canonicalUrl === 'string' ? p.canonicalUrl.split('?')[0] : ''
+  return {
+    id,
+    name: norm(p.name),
+    price: priceText(pi.currentPrice?.priceString),
+    wasPrice: clean(pi.wasPrice?.priceString),
+    unitPrice: clean(pi.unitPrice?.priceString),
+    priceNote: pi.priceDisplayCodes?.finalCostByWeight ? 'average price; final cost by weight' : null,
+    availability: clean(p.availabilityMessage) || (p.availabilityStatus === 'IN_STOCK' ? 'In stock' : clean(p.availabilityStatus)),
+    inStock: p.availabilityStatus === 'IN_STOCK',
+    purchased: (p.badges?.labels || []).map((l: any) => clean(l?.text)).find((t: any) => t && /bought/i.test(t)) || null,
+    soldBy: clean(p.sellerName),
+    url: path ? absolute(path)! : `${BASE_URL}/${LANG}/ip/${id}`,
+    image: clean(p.imageInfo?.thumbnailUrl),
+  }
+}
+
+export async function getMyItems(
+  opts: { category?: string; search?: string; inStockOnly?: boolean; limit?: number; offset?: number } = {}
+) {
+  const limit = Math.min(300, Math.max(1, Math.floor(opts.limit ?? 50)))
+  const offset = Math.max(0, Math.floor(opts.offset ?? 0))
+  let category = opts.category && !/^all$/i.test(opts.category.trim()) ? opts.category.trim() : ''
+  const url = `${BASE_URL}/${LANG}/my-items${category ? `?filter=${encodeURIComponent(category)}` : ''}`
+  const gridOf = (data: any) =>
+    ((data?.props?.pageProps?.initialData?.data?.contentLayout?.modules || []) as any[]).find(m => m?.configs?.productGridResponse)
+      ?.configs
+  return withPage(async page => {
+    let grid = gridOf(await loadNextData(page, url))
+    await signedInOrThrow(page)
+    if (!grid) grid = gridOf(await loadNextData(page, url)) // occasionally the first render has no grid
+    if (!grid && category) {
+      // An unknown or wrongly-cased ?filter= value renders no grid. Look up the exact name on the unfiltered page.
+      const all = gridOf(await loadNextData(page, `${BASE_URL}/${LANG}/my-items`))
+      const names: string[] = (all?.filter?.filterList || []).map((f: any) => clean(f?.name)).filter(Boolean)
+      const exact = names.find(n => n.toLowerCase() === category.toLowerCase())
+      if (names.length && !exact) throw new Error(`Unknown category "${category}". Available: ${names.join(', ')}`)
+      if (exact) {
+        category = exact
+        grid = gridOf(await loadNextData(page, `${BASE_URL}/${LANG}/my-items?filter=${encodeURIComponent(exact)}`))
+      }
+    }
+    if (!grid) throw new Error('My Items not found on the page (the page layout may have changed)')
+    const categories = (grid.filter?.filterList || []).map((f: any) => ({ name: clean(f?.name), count: Number(f?.count) || 0 }))
+    let items: MyItem[] = (grid.productGridResponse || []).flatMap((g: any) => g?.products || []).map(toMyItem)
+    if (opts.inStockOnly) items = items.filter(i => i.inStock)
+    if (opts.search) {
+      const words = opts.search.toLowerCase().split(/\s+/).filter(Boolean)
+      items = items.filter(i => words.every(w => i.name.toLowerCase().includes(w)))
+    }
+    return {
+      category: category || 'All',
+      categories,
+      matching: items.length,
+      offset,
+      returned: Math.min(limit, Math.max(0, items.length - offset)),
+      items: items.slice(offset, offset + limit),
+    }
+  })
+}
