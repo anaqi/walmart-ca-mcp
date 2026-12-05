@@ -11,6 +11,7 @@ import {
   getOrders,
   getDeliverySlots,
   getFlyer,
+  getMyDeals,
   getProductDetails,
   removeFromCart,
   reserveSlot,
@@ -195,6 +196,23 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async args => run(() => getFlyer(args))
+)
+
+server.registerTool(
+  'get_my_deals',
+  {
+    title: 'My usual Walmart.ca items on sale',
+    description:
+      'Cross-check My Items (products the account has bought before) against every current flyer for the store. ' +
+      '"onSale": exact matches by product id, with flyer price, regular price, deal and how often bought. ' +
+      '"possibleMatches": flyer items that look like a usual item by brand and name (flyer items often cover several ' +
+      'products, e.g. "Sealtest 5% or 10% cream") - worth checking. Use add_to_cart with myItem.id to buy.',
+    inputSchema: {
+      includePossible: z.boolean().optional().describe('Also return likely name matches (default true)'),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ includePossible }) => run(() => getMyDeals({ includePossible }))
 )
 
 const modeSchema = z.enum(['pickup', 'delivery'])

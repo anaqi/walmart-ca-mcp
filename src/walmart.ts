@@ -921,3 +921,88 @@ export async function getFlyer(opts: { flyer?: string; search?: string; category
     })),
   }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// "Which of my usual items are on sale": cross-reference My Items (previously bought) with every current flyer.
+// Exact matches use the Walmart product id (flyer sku == My Items id). Flyer items often cover several products
+// ("Sealtest 5% or 10% cream"), so a second pass finds likely matches by brand + shared words; those are marked
+// "possible" so they can be checked.
+
+const STOP = new Set(['and', 'or', 'with', 'the', 'for', 'of', 'in', 'a', 'pack', 'each', 'sold', 'singles', 'g', 'kg', 'ml', 'l', 'x'])
+/** Ordered, de-duplicated, lightly stemmed words ("Bags" -> "bag", "Pouches" -> "pouch"). */
+const tokens = (s: string) => [
+  ...new Set(
+    s
+      .toLowerCase()
+      .replace(/[®™©]/g, '')
+      .split(/[^a-z0-9%]+/)
+      .filter(w => w.length > 1 && !STOP.has(w) && !/^\d+%?$/.test(w))
+      .map(w => (w.length > 4 && /(ches|shes|sses|xes)$/.test(w) ? w.slice(0, -2) : w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w))
+  ),
+]
+
+export async function getMyDeals(opts: { includePossible?: boolean } = {}) {
+  const mine = await getMyItems({ limit: 300 })
+  const idx = await loadFlyerIndex()
+  const byId = new Map(mine.items.map(i => [i.id, i]))
+  const exact: any[] = []
+  const possible: any[] = []
+  const matchedMine = new Set<string>()
+  for (const f of idx.flyers) {
+    const flyerName = clean(f.external_display_name) || clean(f.name)
+    for (const x of await loadFlyerItems(f.id, idx.token)) {
+      const deal = {
+        flyer: flyerName,
+        flyerItem: norm(x.name),
+        flyerPrice: flyerPrice(x),
+        regularPrice: money(x.original_price),
+        deal: clean(x.sale_story),
+        validTo: clean(x.valid_to),
+        flyerItemId: clean(x.sku) || null,
+      }
+      const hit = x.sku ? byId.get(String(x.sku)) : undefined
+      if (hit) {
+        matchedMine.add(hit.id)
+        exact.push({ ...deal, myItem: { id: hit.id, name: hit.name, currentPrice: hit.price, purchased: hit.purchased, inStock: hit.inStock } })
+        continue
+      }
+      if (opts.includePossible === false || !deal.flyerPrice) continue
+      // Likely match: same brand (when the flyer names one) and the same product word. The product word is the last
+      // word of the flyer name once brand words are removed ("Great Value vanilla ice cream tub" -> "tub", so it does
+      // not match "Great Value Cream Cheese"); without a brand, two or more shared words making up a third of my item's name.
+      const brand = norm(x.brand || '').toLowerCase()
+      const brandWords = new Set(tokens(brand))
+      const fw = tokens(x.name).filter(w => !brandWords.has(w))
+      const head = fw[fw.length - 1]
+      if (!head) continue
+      for (const m of mine.items) {
+        if (matchedMine.has(m.id)) continue
+        const mw = new Set(tokens(m.name))
+        if (!mw.has(head)) continue
+        const shared = fw.filter(w => mw.has(w))
+        // unbranded flyer items: the shared words must be a real part of my item's name, not 2 of 9 words
+        const ok = brand ? m.name.toLowerCase().includes(brand) : shared.length >= 2 && shared.length / mw.size >= 0.34
+        if (ok) possible.push({ ...deal, myItem: { id: m.id, name: m.name, currentPrice: m.price, purchased: m.purchased, inStock: m.inStock }, sharedWords: shared })
+      }
+    }
+  }
+  // keep one possible match per My Items product (the one sharing the most words), skip ones matched exactly
+  const best = new Map<string, any>()
+  for (const p of possible) {
+    if (matchedMine.has(p.myItem.id)) continue
+    const cur = best.get(p.myItem.id)
+    if (!cur || p.sharedWords.length > cur.sharedWords.length) best.set(p.myItem.id, p)
+  }
+  const often = (p: string | null) => Number((p || '').match(/(\d+)/)?.[1] || 0) + (/\+/.test(p || '') ? 0.5 : 0)
+  const uniq = new Map<string, any>()
+  for (const e of exact) uniq.set(`${e.flyer}|${e.myItem.id}|${e.flyerPrice}`, e)
+  return {
+    store: idx.store,
+    myItemsChecked: mine.items.length,
+    flyersChecked: idx.flyers.map(f => clean(f.external_display_name) || clean(f.name)),
+    onSale: [...uniq.values()].sort((a, b) => often(b.myItem.purchased) - often(a.myItem.purchased)),
+    possibleMatches: [...best.values()]
+      .sort((a, b) => often(b.myItem.purchased) - often(a.myItem.purchased))
+      .map(({ sharedWords, ...rest }) => rest),
+  }
+}
