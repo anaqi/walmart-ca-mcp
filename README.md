@@ -117,7 +117,7 @@ the account menu shows you are signed in, and the session stays in the profile. 
 | `BROWSER_IDLE_CLOSE_MS` | `600000` | Close Chrome after this long without calls. `0` keeps it open. |
 | `WALMART_LANG` | `en` | `en` or `fr`. |
 | `WALMART_NAV_TIMEOUT_MS` | `45000` | Page load timeout. |
-| `WALMART_DEBUG_DIR` | unset | Save a screenshot and HTML of failed pages here. They can include account details. |
+| `WALMART_DEBUG_DIR` | unset | Save a screenshot and HTML of failed pages here (they can include account details), and the raw slot data of each `get_delivery_slots` call (customer details removed, newest 20 kept). |
 | `LOGIN_TIMEOUT_MS` | `1800000` | How long `login` waits for you to sign in. |
 
 ## How it works
