@@ -70,9 +70,11 @@ Everything about one product.
 |---|---|
 | `product` | id or walmart.ca product URL |
 
-Returns `name`, `brand`, `model`, `upc`, `price`, `priceValue` (number), `wasPrice`, `unitPrice`, `availability`,
+Returns `id`, `name`, `brand`, `model`, `upc`, `price`, `priceValue` (number), `currency` ("CAD"), `wasPrice`, `unitPrice`,
+`availability`,
 `rating`, `reviews`, `soldBy`, `category` path, `highlights`, `description`, `specifications[]` (name/value),
-`variants[]` (e.g. size or count options, each with `productIds`), `images[]`, `url`, `store`.
+`variants[]` (e.g. size or count: `name` and `options[]` with `name`, `available`, `selected`, `productIds` - pass a
+`productIds` entry to get that variant), `images[]` (up to 8), `url`, `store`.
 
 Example: *"Is the Bounty 8-pack the 2-ply kind?"* → `get_product_details {"product": "6000208927738"}` and read
 `specifications`.
@@ -95,8 +97,10 @@ The account's **My Items** page: products bought before (up to 300), with curren
 | `inStockOnly` | leave out out-of-stock items |
 | `limit` / `offset` | default 50, max 300 |
 
-Each item: `id`, `name`, `price`, `wasPrice`, `unitPrice`, `priceNote` (sold by weight), `availability`, `inStock`,
-`purchased` (e.g. "Bought 5+ times"), `soldBy`, `url`, `image`.
+Returns `category` (the one shown), `categories[]` (`name`, `count` for every tab), `matching` (items after filters),
+`offset`, `returned`, and `items[]`: `id`, `name`, `price`, `wasPrice`, `unitPrice`, `priceNote` (sold by weight),
+`availability`, `inStock`, `purchased` (e.g. "Bought 5+ times"), `soldBy`, `url`, `image`. Walmart caps My Items at
+300 products; anything older still shows its purchase count in `search_products` (`timesBought`).
 
 Examples:
 - *"What baby food do we usually get?"* → `get_my_items {"category": "Baby"}`
@@ -116,16 +120,19 @@ Purchase history, newest first.
 | `filter` | one id from `filters`: `last-3-months`, `last-6-months`, `year-0` (this year), `year-1` (last year), ... `returned`, `in-store` |
 | `search` | item name, e.g. `"samosa"` |
 
-Each order: `orderId`, `date`, `title`, `total`, `itemCount`, `inStore`, and `fulfillment[]` per delivery/pickup group:
-`type` (e.g. "Delivery \| Express delivery"), `status` (e.g. DELIVERED, CANCELED), `statusText`, `items[]` (name,
-quantity). These item lists are **as ordered**; use `get_order_details` for what actually arrived.
+Returns `filter`, `search`, `returned`, `more` (true when older orders exist beyond `limit`), `filters[]` (`id`,
+`label`, `group`) and `orders[]`. Each order: `orderId`, `date`, `title`, `total`, `itemCount`, `inStore`, and
+`fulfillment[]` per delivery/pickup group:
+`type` (e.g. "Delivery \| Express delivery"), `status` (e.g. DELIVERED, CANCELED), `statusText`, `items[]` (`name`,
+`quantity`, `unavailable`). These item lists are **as ordered**; use `get_order_details` for what actually arrived.
 
 ### `get_order_details`
 One order in full (`orderId` from `get_orders`).
 
-Returns `shipments[]` with `type`, `status`, `deliveryDate`, `summary` (e.g. "7 items received", "1 unavailable item")
-and `items[]`: `id`, `name`, `quantity`, `lineTotal`, `status`, `charged`, and sometimes `refunded` / `substitution` /
-`weight`. Item `status` is one of:
+Returns `orderId`, `date`, `title`, `itemCount`, `shipments[]` with `type`, `status`, `deliveryDate`, `summary` (e.g.
+"7 items received", "1 unavailable item") and `items[]`: `id`, `name`, `quantity`, `lineTotal`, `status`,
+`statusType` (Walmart's raw code: REGULAR, WEIGHT_ADJUSTED, SUBSTITUTED, RETURNED, UNAVAILABLE), `charged`, `url`,
+and sometimes `refunded` / `substitution` / `weight`. Item `status` is one of:
 
 | status | meaning |
 |---|---|
@@ -150,9 +157,10 @@ Live status of orders in progress.
 |---|---|
 | `orderId` | optional; without it, tracks every order not yet delivered among the 10 most recent |
 
-Returns `orders[]` → `shipments[]`: `status`, `message` (e.g. "Arriving by 3:40pm"), `steps[]` (Placed / Preparing /
-On the way / Delivered, with `current`), `window`, `delayed`, `wasDelayed`, `live` (driver header when Walmart shows
-one), `tracking` (carrier number and URL for shipped items), `canChangeSlot`, `canCancel`. With nothing in progress it
+Returns `orders[]` (`orderId`, `title`) → `shipments[]`: `type`, `status`, `active` (not yet delivered/cancelled),
+`message` (e.g. "Arriving by 3:40pm"), `detail`, `steps[]` (`step`: Placed / Preparing / On the way / Delivered, with
+`current`), `window`, `delayed`, `wasDelayed`, `deliveredAt`, `live` (driver header when Walmart shows one),
+`tracking` (`number`, `url` for shipped items), `canChangeSlot`, `canCancel`, `itemCount`. With nothing in progress it
 returns `orders: []` and a `lastOrder` summary.
 
 Example: *"Where's my Walmart order?"* → `track_order {}`.
@@ -172,7 +180,9 @@ Gifting and Toy Shop are listed in `flyers`). Cached for an hour, so repeat call
 | `category` | e.g. `"Produce"`, `"Dairy"`, `"Meat"`, `"Core Grocery"` (counts in `categories`) |
 | `limit` / `offset` | default 50, max 300 |
 
-Each item: `id` (Walmart product id), `name`, `brand`, `price` (e.g. "$2.44", "$3.97/lb", "From $9.97"),
+Returns `store`, `flyer` (the one shown), `flyers[]` (`id`, `name`, `type`, `validFrom`, `validTo`), `categories[]`
+(`name`, `count`), `matching`, `offset`, and `items[]`. Each item: `id` (Walmart product id), `name`, `brand`, `price`
+(e.g. "$2.44", "$3.97/lb", "From $9.97"),
 `regularPrice`, `deal` (e.g. "Rollback"), `details` (size, e.g. "Each. 725 g."), `category`, `validTo`,
 `inStoreOnly`, `page`, `url`, `image`.
 
@@ -190,7 +200,8 @@ Which of the person's usual items (My Items) are in any current flyer.
 Returns `onSale[]` (exact product matches, most-bought first) and `possibleMatches[]` (same brand and product type,
 e.g. a flyer "Sealtest 5% or 10% cream" vs a usual "Sealtest 18% Table Cream"; confirm before treating as a deal).
 Each entry: `flyer`, `flyerItem`, `flyerPrice`, `regularPrice`, `deal`, `validTo`, `flyerItemId`, and `myItem`
-(`id`, `name`, `currentPrice`, `purchased`, `inStock`). Takes 15-20 s the first time.
+(`id`, `name`, `currentPrice`, `purchased`, `inStock`). Also `store`, `myItemsChecked` and `flyersChecked`. Takes
+15-20 s the first time.
 
 Example: *"Which of my usuals are on sale?"* → `get_my_deals {}` → list `onSale` with savings
 (`regularPrice` − `flyerPrice`), then offer to add them.
@@ -201,8 +212,9 @@ Example: *"Which of my usuals are on sale?"* → `get_my_deals {}` → list `onS
 
 ### `get_cart`
 `items[]` (`id`, `name`, `quantity`, `price`, `lineTotal`, `soldBy`, `maxQuantity`, `url`), `itemCount`, `subtotal`,
-`fees[]`, `taxes`, and `fulfillment`: `mode` (pickup / delivery), `store`, `reservation` (reserved `window`, `start`,
-`end`, `price`, `heldUntil`, `expired`). Saved-for-later items are not included.
+`fees[]`, `taxes`, and `fulfillment`: `mode` (pickup / delivery), `store`, `reservation` (`slotId`, `mode`, `kind`
+"scheduled" or "express", `window` - "ASAP (express)" for express - `start`, `end`, `price`, `heldUntil`, `expired`;
+null when nothing is held). Saved-for-later items are not included.
 
 ### `add_to_cart` *(changes the cart)*
 | Input | Notes |
@@ -221,10 +233,12 @@ other kind of pop-up comes back as an error quoting it.
 | `product` | id of an item already in the cart |
 | `quantity` | 0-12, exact; 0 removes it |
 
-Use this instead of `add_to_cart` when the person says "make it 2".
+Returns `product` (name), `quantity`, `lineTotal` and `cart` (`itemCount`, `subtotal`); with 0, the same as
+`remove_from_cart`. Use this instead of `add_to_cart` when the person says "make it 2".
 
 ### `remove_from_cart` *(changes the cart)*
-`product` → removes all units. Saved-for-later items are never touched.
+`product` → removes all units; returns `removed` (name) and `cart` (`itemCount`, `subtotal`). Saved-for-later items
+are never touched.
 
 Example flow, *"Add 2 of my usual cream and drop the butter"*:
 1. `get_my_items {"search": "cream"}` → id of the most-bought cream
@@ -235,9 +249,10 @@ Example flow, *"Add 2 of my usual cream and drop the butter"*:
 ### Saved for later
 - `get_saved_for_later` *(read)*: `count` and `items[]` (`id`, `name`, `quantity`, `price`, `availability`).
 - `save_for_later` *(changes the cart)*: `product` (id in the cart) → moves it out of the cart into Saved for later;
-  returns the new cart count/subtotal and saved count.
-- `move_to_cart` *(changes the cart)*: `product` (id in Saved for later) → back into the cart; may return a `notice`
-  (e.g. the pharmacist message for medication).
+  returns `saved` (name), `cart` (`itemCount`, `subtotal`) and `savedForLater` (count).
+- `move_to_cart` *(changes the cart)*: `product` (id in Saved for later) → back into the cart; returns `moved` (name),
+  the cart `line`, `cart` (`itemCount`, `subtotal`), `savedForLater` (count), and possibly a `notice` (e.g. the
+  pharmacist message for medication).
 
 Example: *"Not this week, keep the Voltaren for later"* → `get_cart` → `save_for_later {"product": "<id>"}`.
 Next week: *"Add back what I saved"* → `get_saved_for_later` → `move_to_cart` each.
