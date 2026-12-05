@@ -16,6 +16,8 @@ export interface SearchItem {
   rating: number | null
   reviews: number | null
   soldBy: 'Walmart' | 'Marketplace seller'
+  seller: string | null
+  deliveryDate: string | null
   sponsored: boolean
   purchased: string | null
   timesBought: number | null
@@ -79,6 +81,8 @@ function toSearchItem(it: any): SearchItem {
     rating: typeof it.averageRating === 'number' ? it.averageRating : null,
     reviews: typeof it.numberOfReviews === 'number' ? it.numberOfReviews : null,
     soldBy: it.sellerType === 'INTERNAL' ? 'Walmart' : 'Marketplace seller',
+    seller: it.sellerType === 'INTERNAL' ? 'Walmart' : clean(it.sellerName) || clean(it.sellerDisplayName),
+    deliveryDate: clean((it.fulfillmentSummary || []).find((f: any) => f?.fulfillment === 'DELIVERY')?.deliveryDate),
     sponsored: !!(it.isSponsoredFlag || it.sponsoredProduct),
     // "Bought 5+ times" is the signed-in account's own purchase count (works beyond My Items' 300-item cap)
     purchased: allBadges(it).find(t => /^bought \d/i.test(t)) || null,
@@ -712,12 +716,16 @@ function toReservation(f: any) {
   const r = f?.reservation
   if (!r?.reservedSlot) return null
   const s = r.reservedSlot
+  // Express (ASAP) reservations carry placeholder start/end times that are not a real window
+  const express =
+    /express/i.test(`${s.__typename} ${s.fulfillmentType}`) || (s.startTime && s.endTime && Date.parse(s.endTime) < Date.parse(s.startTime))
   return {
     slotId: s.id,
     mode: modeOf(s.fulfillmentOption || s.fulfillmentType),
-    start: s.startTime,
-    end: s.endTime,
-    window: `${timeFmt(s.startTime)}-${timeFmt(s.endTime)}`,
+    kind: express ? 'express' : 'scheduled',
+    start: express ? null : s.startTime,
+    end: express ? null : s.endTime,
+    window: express ? 'ASAP (express)' : `${timeFmt(s.startTime)}-${timeFmt(s.endTime)}`,
     price: clean(s.price?.total?.displayValue),
     heldUntil: clean(r.expiryTime),
     expired: !!r.expired,
@@ -742,20 +750,41 @@ function toSlots(slots: any) {
     days: (slots?.slotDays || []).map((d: any) => ({
       date: d.day,
       available: !!d.hasAvailableSlots,
-      slots: (d.eachDaySlots || []).map((s: any) => ({
-        slotId: s.id,
-        window: `${timeFmt(s.startTime)}-${timeFmt(s.endTime)}`,
-        start: s.startTime,
-        end: s.endTime,
-        available: !!s.available,
-        kind: clean(s.slotIndicator) || (/express/i.test(`${s.__typename} ${s.serviceType}`) ? 'express' : 'scheduled'),
-        price: clean(s.price?.total?.displayValue),
-        regularPrice: clean(s.price?.originaltotal?.displayValue || s.price?.baseFee?.displayValue),
-        expressFee: clean(s.price?.expressFee?.displayValue),
-      })),
+      slots: (d.eachDaySlots || []).map((s: any) => {
+        // Same-day express options ("DynamicExpressSlot") have no start/end, only an ETA in minutes
+        const express = /express/i.test(`${s.__typename} ${s.serviceType} ${s.fulfillmentType}`)
+        const minM = typeof s.minimumSla === 'number' ? s.minimumSla : null
+        const maxM = typeof s.slaInMins === 'number' ? s.slaInMins : null
+        const eta =
+          clean(s.sla?.displayValue) ||
+          (maxM != null ? (minM != null && minM < maxM ? `${minM}-${maxM} min` : `within ${maxM} min`) : null)
+        return {
+          slotId: s.id,
+          window: s.startTime && s.endTime ? `${timeFmt(s.startTime)}-${timeFmt(s.endTime)}` : express && eta ? `ASAP (${eta})` : null,
+          start: s.startTime || null,
+          end: s.endTime || null,
+          available: !!s.available,
+          kind: clean(s.slotIndicator) || (express ? 'express' : 'scheduled'),
+          price: clean(s.price?.total?.displayValue),
+          regularPrice: clean(s.price?.originaltotal?.displayValue || s.price?.baseFee?.displayValue),
+          expressFee: clean(s.price?.expressFee?.displayValue),
+          ...(express
+            ? {
+                eta,
+                etaMinMinutes: minM,
+                etaMaxMinutes: maxM,
+                provider: clean(s.serviceProvider?.name) || 'Walmart',
+                maxItems: typeof s.maxItemAllowed === 'number' ? s.maxItemAllowed : null,
+                offerExpires: clean(s.slotExpiryTime),
+              }
+            : {}),
+        }
+      }),
     })),
   }
 }
+
+const cartEmpty = (cart: any) => !(cart?.lineItems || []).length
 
 /** Open the cart and its "Reserve a time" panel; returns the panel's full getSlots data. */
 async function openSlotPanel(page: Page) {
@@ -763,15 +792,22 @@ async function openSlotPanel(page: Page) {
   await signedInOrThrow(page)
   const slotsRes = page.waitForResponse(r => isGetSlots(r.url()) && !isShortcut(r.url()), { timeout: 20000 })
   const opened = await page.evaluate(() => {
-    const b = [...document.querySelectorAll('button')].find(x =>
-      ['View all slots', 'Change delivery method or slot'].includes(x.getAttribute('aria-label') || '')
+    // The opener's label depends on the cart state: "View all slots" (slot shortcuts shown), "Change delivery method
+    // or slot" (a slot is reserved) or "Reserve a time" (no reservation / reservation expired).
+    const labels = ['View all slots', 'Change delivery method or slot', 'Reserve a time']
+    const b = [...document.querySelectorAll('button')].find(
+      x => (x as HTMLElement).offsetParent && labels.includes((x.getAttribute('aria-label') || x.innerText || '').trim())
     ) as HTMLButtonElement | undefined
     b?.click()
     return !!b
   })
   if (!opened) {
     slotsRes.catch(() => {})
-    throw new Error('Could not open the time-slot panel (the cart may be empty or the layout changed)')
+    throw new Error(
+      cartEmpty(cart)
+        ? 'The cart is empty: Walmart only shows pickup/delivery times for a cart with items'
+        : 'Could not open the time-slot panel (the cart page layout may have changed)'
+    )
   }
   const body: any = await (await slotsRes).json()
   if (!body?.data?.slots) throw new Error(`Time slots not returned: ${JSON.stringify(body?.errors || body).slice(0, 300)}`)
@@ -862,8 +898,9 @@ export async function getDeliverySlots(
       slots: d.slots.filter(
         (s: any) =>
           (opts.availableOnly === false || s.available) &&
-          (from == null || minutesIn(s.start) >= from) &&
-          (to == null || minutesIn(s.end) <= to)
+          // express (ASAP) options have no window: always keep them
+          (!s.start || from == null || minutesIn(s.start) >= from) &&
+          (!s.end || to == null || minutesIn(s.end) <= to)
       ),
     }))
     if (date) {

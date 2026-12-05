@@ -50,7 +50,8 @@ Search Walmart.ca like the search bar.
 
 Returns `totalResults`, `totalPages`, `store`, and `items[]`: `id`, `name`, `brand`, `price`, `wasPrice`, `unitPrice`
 (e.g. "21.0 ¢/100ml"), `savings`, `availability`, `rating`, `reviews`, `soldBy` ("Walmart" or "Marketplace seller"),
-`sponsored`, `purchased` / `timesBought` (signed in: how often this account bought it, e.g. "Bought 5+ times" / 5;
+`seller` (seller name; "Walmart" or the marketplace seller, e.g. "ITN Food Corporation"), `deliveryDate` (marketplace
+items ship slower, e.g. 4-6 days, while Walmart items can arrive within the hour), `sponsored`, `purchased` / `timesBought` (signed in: how often this account bought it, e.g. "Bought 5+ times" / 5;
 works for anything ever bought, beyond My Items' 300 cap), `badges` (e.g. "Rollback", "Best seller"), `delivery` (e.g. "Delivery, tomorrow"), `url`, `image`.
 
 Example: *"Get 10% cream"* → `search_products {"query": "10% cream"}` → pick the result with the highest
@@ -254,9 +255,15 @@ The cart must contain items for these to work.
 | `availableOnly` | default true |
 
 Returns `current` (mode, store, reservation), `mode`, `store`, `showing` (dates), `allDates`, and `days[]` →
-`slots[]`: `slotId`, `window` (e.g. "10am-12pm"), `start`, `end`, `available`, `kind` ("scheduled", or express /
-same-day options when Walmart offers them, usually during the day), `price` (Walmart+ members see "$0"),
-`regularPrice`, `expressFee`. Delivery windows are 2 hours; pickup windows are 1 hour.
+`slots[]`: `slotId`, `window` (e.g. "10am-12pm"), `start`, `end`, `available`, `kind`, `price` (Walmart+ members see
+"$0"), `regularPrice`, `expressFee`.
+
+Same-day **express** options (`kind: "express"`, listed first under today, during the day only) have no window. Instead:
+`window` reads "ASAP (within 60 min)" and they carry `eta`, `etaMinMinutes`, `etaMaxMinutes`, `provider` ("Walmart",
+or "Instacart" for the paid priority option), `maxItems` (e.g. 20) and `offerExpires`. Typical: Walmart express
+"within 60 min" $0 for Walmart+ (regular $8.97); Instacart priority "~111-170 min" $6.00 (regular $14.97). Time
+filters always keep express options. Express reservations are held only ~10 minutes and show `kind: "express"`,
+`window: "ASAP (express)"`. Delivery windows are 2 hours; pickup windows are 1 hour.
 
 ### `reserve_slot` *(changes the account)*
 | Input | Notes |

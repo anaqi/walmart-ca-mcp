@@ -46,7 +46,8 @@ server.registerTool(
   {
     title: 'Search Walmart.ca',
     description:
-      'Search products on Walmart.ca. Returns name, price (CAD), stock, rating, seller (Walmart or marketplace), ' +
+      'Search products on Walmart.ca. Returns name, price (CAD), stock, rating, seller (soldBy: Walmart or marketplace, ' +
+      'and the seller name), delivery text and date (marketplace items ship slower), ' +
       'delivery estimate, product id, and when signed in how often this account bought it (purchased / timesBought, ' +
       'e.g. "Bought 5+ times" - use it to pick the person\'s usual product from a generic search). Prices are for the store shown in "store". Sponsored results are left out unless asked for.',
     inputSchema: {
