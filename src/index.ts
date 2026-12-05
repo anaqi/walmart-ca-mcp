@@ -44,16 +44,22 @@ server.registerTool(
     title: 'Search Walmart.ca',
     description:
       'Search products on Walmart.ca. Returns name, price (CAD), stock, rating, seller (Walmart or marketplace), ' +
-      'delivery estimate and product id. Prices are for the store shown in "store". Sponsored results are left out unless asked for.',
+      'delivery estimate, product id, and when signed in how often this account bought it (purchased / timesBought, ' +
+      'e.g. "Bought 5+ times" - use it to pick the person\'s usual product from a generic search). Prices are for the store shown in "store". Sponsored results are left out unless asked for.',
     inputSchema: {
       query: z.string().min(1).describe('What to search for'),
       page: z.number().int().min(1).max(25).optional().describe('Results page, starting at 1'),
       limit: z.number().int().min(1).max(48).optional().describe('Maximum items to return (default 20)'),
       includeSponsored: z.boolean().optional().describe('Include sponsored listings (default false)'),
+      boughtBeforeFirst: z
+        .boolean()
+        .optional()
+        .describe('Put items this account bought before first, most bought first (default false: Walmart order)'),
     },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
-  async ({ query, page, limit, includeSponsored }) => run(() => searchProducts(query, { page, limit, includeSponsored }))
+  async ({ query, page, limit, includeSponsored, boughtBeforeFirst }) =>
+    run(() => searchProducts(query, { page, limit, includeSponsored, boughtBeforeFirst }))
 )
 
 server.registerTool(

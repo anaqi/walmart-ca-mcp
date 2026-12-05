@@ -44,10 +44,15 @@ Search Walmart.ca like the search bar.
 | `page` | 1-25 | results page |
 | `limit` | 1-48 | default 20 |
 | `includeSponsored` | boolean | default false (ads left out) |
+| `boughtBeforeFirst` | boolean | default false; true puts items this account bought before first, most bought first |
 
 Returns `totalResults`, `totalPages`, `store`, and `items[]`: `id`, `name`, `brand`, `price`, `wasPrice`, `unitPrice`
 (e.g. "21.0 ¢/100ml"), `savings`, `availability`, `rating`, `reviews`, `soldBy` ("Walmart" or "Marketplace seller"),
-`sponsored`, `badges` (e.g. "Rollback", "Best seller"), `delivery` (e.g. "Delivery, tomorrow"), `url`, `image`.
+`sponsored`, `purchased` / `timesBought` (signed in: how often this account bought it, e.g. "Bought 5+ times" / 5;
+works for anything ever bought, beyond My Items' 300 cap), `badges` (e.g. "Rollback", "Best seller"), `delivery` (e.g. "Delivery, tomorrow"), `url`, `image`.
+
+Example: *"Get 10% cream"* → `search_products {"query": "10% cream"}` → pick the result with the highest
+`timesBought` (the person's usual brand) rather than the first result.
 
 Example: *"Find unsalted butter under $6"* → `search_products {"query": "unsalted butter", "limit": 10}`, then compare
 `price` / `unitPrice` and prefer `soldBy: "Walmart"` for grocery delivery.

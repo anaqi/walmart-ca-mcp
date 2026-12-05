@@ -17,6 +17,8 @@ export interface SearchItem {
   reviews: number | null
   soldBy: 'Walmart' | 'Marketplace seller'
   sponsored: boolean
+  purchased: string | null
+  timesBought: number | null
   badges: string[]
   delivery: string | null
   url: string
@@ -59,6 +61,9 @@ export function productIdFrom(input: string): string {
   throw new Error(`Not a Walmart.ca product id or URL: ${input}`)
 }
 
+const allBadges = (it: any): string[] =>
+  [...(it.badges?.flags || []), ...(it.badges?.labels || [])].map((b: any) => clean(b?.text)).filter(Boolean) as string[]
+
 function toSearchItem(it: any): SearchItem {
   const p = it.priceInfo || {}
   const id = it.usItemId || it.id
@@ -75,7 +80,13 @@ function toSearchItem(it: any): SearchItem {
     reviews: typeof it.numberOfReviews === 'number' ? it.numberOfReviews : null,
     soldBy: it.sellerType === 'INTERNAL' ? 'Walmart' : 'Marketplace seller',
     sponsored: !!(it.isSponsoredFlag || it.sponsoredProduct),
-    badges: (it.badges?.flags || []).map((b: any) => clean(b?.text)).filter(Boolean),
+    // "Bought 5+ times" is the signed-in account's own purchase count (works beyond My Items' 300-item cap)
+    purchased: allBadges(it).find(t => /^bought \d/i.test(t)) || null,
+    timesBought: (() => {
+      const m = (allBadges(it).find(t => /^bought \d/i.test(t)) || '').match(/(\d+)/)
+      return m ? Number(m[1]) : null
+    })(),
+    badges: allBadges(it).filter(t => !/^bought \d/i.test(t)),
     delivery:
       clean(
         (it.fulfillmentBadgeGroups || [])
@@ -87,7 +98,10 @@ function toSearchItem(it: any): SearchItem {
   }
 }
 
-export async function searchProducts(query: string, opts: { page?: number; limit?: number; includeSponsored?: boolean } = {}) {
+export async function searchProducts(
+  query: string,
+  opts: { page?: number; limit?: number; includeSponsored?: boolean; boughtBeforeFirst?: boolean } = {}
+) {
   const pageNo = Math.max(1, Math.floor(opts.page ?? 1))
   const limit = Math.min(48, Math.max(1, Math.floor(opts.limit ?? 20)))
   const url = `${BASE_URL}/${LANG}/search?q=${encodeURIComponent(query)}${pageNo > 1 ? `&page=${pageNo}` : ''}`
@@ -100,6 +114,8 @@ export async function searchProducts(query: string, opts: { page?: number; limit
       .filter((it: any) => it?.__typename === 'Product' && (it.usItemId || it.id))
       .map(toSearchItem)
     if (!opts.includeSponsored) items = items.filter(i => !i.sponsored)
+    // stable sort: previously bought items first, most bought first; the rest keep Walmart's order
+    if (opts.boughtBeforeFirst) items = items.map((x, i) => ({ x, i })).sort((a, b) => (b.x.timesBought ?? 0) - (a.x.timesBought ?? 0) || a.i - b.i).map(o => o.x)
     return {
       query,
       page: pageNo,
