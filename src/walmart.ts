@@ -1125,3 +1125,81 @@ export async function setCartQuantity(idOrUrl: string, quantity: number) {
     return { product: now.name, quantity: now.quantity, lineTotal: now.lineTotal, cart: { itemCount: after.itemCount, subtotal: after.subtotal } }
   })
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Order tracking. A delivery/pickup group in getOrder carries the status tracker (Placed > Preparing > On the way >
+// Delivered), a status message ("Arriving by 3:40pm", "Delivered today at 7:21pm"), the reserved window, a delay flag,
+// carrier tracking for shipped items, and while active a "control center" header (e.g. driver on the way).
+
+const FINAL = /^(DELIVERED|PICKED_UP|COMPLETE|COMPLETED|CANCELED|CANCELLED|RETURNED|REFUNDED)$/i
+const parts = (m: any) => clean((m?.parts || []).map((p: any) => p?.text || '').join(' '))
+
+function toTracking(o: any) {
+  const groups: any[] = o?.groups_2101 || o?.groups || []
+  return {
+    orderId: o?.id,
+    title: clean(o?.title),
+    shipments: groups.map(g => {
+      const st = g?.status || {}
+      const r = g?.deliveryReservation
+      const sh = g?.shipment || {}
+      const cc = g?.controlCenter?.header
+      return {
+        type: clean(g?.deliveryMessage),
+        status: clean(st.statusType),
+        active: !!g?.isActive || (!!st.statusType && !FINAL.test(st.statusType)),
+        message: parts(st.message),
+        detail: [parts(st.subMessage), clean(st.subtext), parts(st.notice)].filter(Boolean).join(' ') || null,
+        steps: (st.statusTracker || []).map((s: any) => ({ step: clean(s?.label), current: !!s?.isCurrent })),
+        delayed: !!st.delayState,
+        wasDelayed: !!st.wasDelayed,
+        window: r?.startTime && r?.endTime ? `${r.startTime}-${r.endTime}` : null,
+        deliveredAt: clean(g?.deliveryDate),
+        live: cc && (cc.heading || cc.subheading) ? [clean(cc.heading), clean(cc.subheading)].filter(Boolean).join(' - ') : null,
+        tracking: sh.trackingNumber ? { number: sh.trackingNumber, url: clean(sh.trackingUrl) } : null,
+        canChangeSlot: !!g?.actions?.changeSlot,
+        canCancel: !!g?.actions?.cancel,
+        itemCount: g?.itemCount ?? null,
+      }
+    }),
+  }
+}
+
+async function fetchOrder(page: Page, id: string) {
+  const res = page.waitForResponse(r => /\/graphql\/getOrder\//.test(r.url()), { timeout: 30000 })
+  await page.goto(`${BASE_URL}/${LANG}/orders/${id}`, { waitUntil: 'domcontentloaded' })
+  let body: any
+  try {
+    body = await (await res).json()
+  } catch {
+    if (await isChallenge(page)) throw new ChallengeError(page.url())
+    await signedInOrThrow(page)
+    throw new Error(`Order ${id} did not load`)
+  }
+  if (!body?.data?.order) throw new Error(`Order ${id} not found`)
+  return body.data.order
+}
+
+/**
+ * Track one order, or (without an id) every order in the 10 most recent that is not yet delivered/cancelled.
+ */
+export async function trackOrder(orderId?: string) {
+  if (orderId) {
+    const id = (orderId.match(/\d{10,}/) || [])[0]
+    if (!id) throw new Error(`Not a Walmart.ca order id: ${orderId}`)
+    return { orders: [toTracking(await withPage(page => fetchOrder(page, id)))] }
+  }
+  const recent = await getOrders({ limit: 10 })
+  const active = recent.orders.filter((o: any) => o.fulfillment.some((g: any) => g.status && !FINAL.test(g.status)))
+  if (!active.length) {
+    const last = recent.orders[0]
+    return {
+      orders: [],
+      message: 'No orders in progress.',
+      lastOrder: last ? { orderId: last.orderId, title: last.title, status: last.fulfillment.map((g: any) => g.statusText || g.status).join('; ') } : null,
+    }
+  }
+  const out = []
+  for (const o of active.slice(0, 3)) out.push(toTracking(await withPage(page => fetchOrder(page, o.orderId))))
+  return { orders: out }
+}

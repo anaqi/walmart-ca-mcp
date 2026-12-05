@@ -17,6 +17,7 @@ import {
   reserveSlot,
   setCartQuantity,
   setFulfillmentMode,
+  trackOrder,
   searchProducts,
   sessionStatus,
 } from './walmart.js'
@@ -135,6 +136,21 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ orderId }) => run(() => getOrderDetails(orderId))
+)
+
+server.registerTool(
+  'track_order',
+  {
+    title: 'Track a Walmart.ca order',
+    description:
+      'Live status of an order: status message (e.g. "Arriving by 3:40pm"), step tracker (Placed / Preparing / On the ' +
+      'way / Delivered), delivery or pickup window, delay flags, driver/live header when Walmart shows one, carrier ' +
+      'tracking for shipped items, and whether the slot can still be changed or the order cancelled. Without orderId, ' +
+      'checks the 10 most recent orders and tracks any not yet delivered.',
+    inputSchema: { orderId: z.string().optional().describe('Order id from get_orders (default: all orders in progress)') },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ orderId }) => run(() => trackOrder(orderId))
 )
 
 server.registerTool(
