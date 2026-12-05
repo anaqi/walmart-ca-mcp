@@ -1,0 +1,25 @@
+{
+  "name": "walmart-ca-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for Walmart.ca: product search and details through a real, persistent Chrome session",
+  "license": "MIT",
+  "type": "module",
+  "bin": { "walmart-ca-mcp": "build/index.js" },
+  "files": ["build"],
+  "scripts": {
+    "build": "tsc",
+    "start": "node build/index.js",
+    "login": "node build/login.js",
+    "smoke": "node build/smoke.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "rebrowser-puppeteer-core": "^25.16.0",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}

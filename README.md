@@ -1,0 +1,135 @@
+# walmart-ca-mcp
+
+An [MCP](https://modelcontextprotocol.io) server for **Walmart.ca** (Canada). It lets an AI assistant search
+products and read product details through a real Chrome browser with a persistent profile.
+
+> Unofficial. Not affiliated with or endorsed by Walmart. It drives the public website the way a browser does;
+> use it for personal, low-volume use and respect Walmart.ca's terms.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `search_products` | Search Walmart.ca. Returns id, name, brand, price and was-price (CAD), stock, rating, seller (Walmart or marketplace), badges, delivery estimate, URL and image. Sponsored listings are excluded unless `includeSponsored` is true. Supports `page` and `limit`. |
+| `get_product_details` | One product by id or walmart.ca URL: price, stock, seller, category, highlights, description, specifications, variants and images. |
+| `session_status` | Whether the site is reachable, whether the bot check is blocking, whether the profile is signed in, and which store prices are shown for. Returns no account details. |
+
+All tools are read-only. Prices depend on the store / postal code selected in the profile (`store` in each result).
+
+## Why a real browser, and why rebrowser
+
+Walmart.ca is protected by HUMAN (PerimeterX) bot detection, which answers suspicious traffic with a
+"Press & Hold" page. In testing:
+
+- **Stock puppeteer** loaded the home page, then got "Press & Hold" on the first search, with a new or a used profile.
+- **[rebrowser-puppeteer-core](https://github.com/rebrowser/rebrowser-patches)**, with the same browser and network,
+  completed 40 back-to-back searches without a challenge. It removes the Chrome DevTools Protocol `Runtime.enable`
+  leak that bot checks use to spot automation.
+
+The server also:
+
+- runs Chrome **headed** (on a virtual display in Docker), since headless Chrome is easier to flag;
+- keeps **one browser on a persistent profile**, so cookies, including the bot check's own, carry over between calls;
+- uses a **pinned Chrome build** and no fake user agent, so the browser identity stays consistent;
+- **closes Chrome after 10 idle minutes** (~500 MB freed) and relaunches it on the next call.
+
+If a challenge does appear, tools return a clear error instead of empty results. Open the profile in a visible
+browser (see [Signing in](#signing-in-optional)), complete the check once and retry.
+
+## Run with Docker (recommended)
+
+```sh
+docker build -t walmart-ca-mcp .
+docker volume create walmart-profile
+```
+
+**stdio** (for MCP clients that start the server themselves):
+
+```json
+{
+  "mcpServers": {
+    "walmart-ca": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "--shm-size=512m", "-v", "walmart-profile:/profile", "walmart-ca-mcp"]
+    }
+  }
+}
+```
+
+**HTTP** (streamable HTTP at `/mcp`, SSE at `/sse`, via [mcp-proxy](https://github.com/sparfenyuk/mcp-proxy)):
+
+```sh
+docker run -d --name walmart-ca-mcp --init --shm-size=512m -p 127.0.0.1:3000:3000 \
+  -v walmart-profile:/profile walmart-ca-mcp http
+```
+
+There is no authentication on the HTTP endpoint. Keep it on localhost or put it behind your own auth.
+
+Quick check without an MCP client: `docker run --rm --shm-size=512m -v walmart-profile:/profile walmart-ca-mcp smoke "coffee"`
+
+## Run with Node
+
+Needs Node 20+ and Chrome or Chromium.
+
+```sh
+npm install
+npm run build
+CHROME_PATH="/path/to/chrome" node build/index.js     # stdio MCP server
+npm run smoke -- "coffee"                             # quick live check
+```
+
+On a machine without a display, run it under `xvfb-run`, or set `HEADLESS=true` (more likely to be challenged).
+
+## Signing in (optional)
+
+Search and product details work without an account. Signing in is the base for account features (orders, lists)
+and can also lower the chance of challenges.
+
+Stop the server first (Chrome locks the profile), then:
+
+```sh
+docker run --rm --shm-size=512m -p 127.0.0.1:6080:6080 -v walmart-profile:/profile walmart-ca-mcp login
+```
+
+Open `http://localhost:6080/vnc.html`, sign in, and complete any "Press & Hold" yourself. The container exits when
+the account menu shows you are signed in, and the session stays in the profile. Without Docker: `npm run login`.
+
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `WALMART_PROFILE_DIR` | `./profile` (`/profile` in Docker) | Chrome profile. Holds the session: keep it private. |
+| `CHROME_PATH` | auto-detect (`/usr/local/bin/chrome` in Docker) | Chrome binary. Use one build for the profile. |
+| `HEADLESS` | `false` | Headless Chrome. Not recommended. |
+| `BROWSER_IDLE_CLOSE_MS` | `600000` | Close Chrome after this long without calls. `0` keeps it open. |
+| `WALMART_LANG` | `en` | `en` or `fr`. |
+| `WALMART_NAV_TIMEOUT_MS` | `45000` | Page load timeout. |
+| `WALMART_DEBUG_DIR` | unset | Save a screenshot and HTML of failed pages here. They can include account details. |
+| `LOGIN_TIMEOUT_MS` | `1800000` | How long `login` waits for you to sign in. |
+
+## How it works
+
+Product data comes from the JSON that Walmart.ca embeds in each page (`__NEXT_DATA__`), not from scraping the
+layout, so small visual changes do not break it. Each tool call opens a tab in the shared browser, reads the page
+and closes the tab.
+
+```
+src/
+  index.ts     MCP server and tool definitions
+  walmart.ts   search, product details and session status
+  browser.ts   shared persistent Chrome, idle close, bot-check detection
+  config.ts    environment settings
+  login.ts     visible sign-in helper
+  smoke.ts     command-line live check
+```
+
+## Limitations
+
+- A browser per server: about 500 MB of RAM while active, and a few seconds on the first call after an idle close.
+- Walmart.ca can change its pages or bot checks at any time. A layout change shows up as a "page layout may have
+  changed" error.
+- Keep the request rate low. Bursts are what bot checks look for.
+
+## License
+
+MIT
