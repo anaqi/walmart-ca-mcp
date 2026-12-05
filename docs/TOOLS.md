@@ -214,7 +214,14 @@ Example: *"Which of my usuals are on sale?"* → `get_my_deals {}` → list `onS
 `items[]` (`id`, `name`, `quantity`, `price`, `lineTotal`, `soldBy`, `maxQuantity`, `url`), `itemCount`, `subtotal`,
 `fees[]`, `taxes`, and `fulfillment`: `mode` (pickup / delivery), `store`, `reservation` (`slotId`, `mode`, `kind`
 "scheduled" or "express", `window` - "ASAP (express)" for express - `start`, `end`, `price`, `heldUntil`, `expired`;
-null when nothing is held). Saved-for-later items are not included.
+null when nothing is held).
+
+**Adding to an order already placed.** After checkout Walmart keeps the order open for edits for a while (e.g. "1 hour
+45 mins left to add to your order"). During that time `get_cart` also returns `openOrder` (`editableFor`, `arrives`
+e.g. "today, 6pm-8pm", `note`): new cart items only join that order if the person confirms "Add items to today's
+order" at checkout (no tool does that), and they share its delivery window, so `get_delivery_slots` returns an error
+explaining this instead of time slots. The cart tools (`remove_from_cart`, `set_cart_quantity`, `save_for_later`) work
+normally in this mode. Saved-for-later items are not included.
 
 ### `add_to_cart` *(changes the cart)*
 | Input | Notes |

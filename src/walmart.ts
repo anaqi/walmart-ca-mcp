@@ -259,7 +259,35 @@ async function loadCart(page: Page) {
   }
   if (!body?.data?.cart) throw new Error(`Could not read the cart: ${JSON.stringify(body?.errors || body).slice(0, 300)}`)
   await new Promise(r => setTimeout(r, 1500)) // let the page render its buttons
+  // When the cart is adding to an order already placed, its items sit in a collapsed "see details" section that
+  // hides their Remove / Save for later / quantity buttons. Open it.
+  const opened = await page
+    .evaluate(() => {
+      const t = [...document.querySelectorAll('button[aria-expanded="false"]')].find(
+        x => (x as HTMLElement).offsetParent && (x.getAttribute('aria-label') || '').trim().toLowerCase() === 'see details'
+      ) as HTMLButtonElement | undefined
+      t?.click()
+      return !!t
+    })
+    .catch(() => false)
+  if (opened) await new Promise(r => setTimeout(r, 1500))
   return body.data.cart
+}
+
+/**
+ * Open order being added to ("1 hour 45 mins left to add to your order", "Arrives today, 6pm-8pm"). While that
+ * window is open, new cart items join that order (button "Add items to today's order") and there is no time picker.
+ */
+async function openOrderInfo(page: Page): Promise<{ editableFor: string; arrives: string | null } | null> {
+  return page
+    .evaluate(() => {
+      const t = (document.querySelector('main') as HTMLElement | null)?.innerText || document.body.innerText
+      const left = t.match(/([^\n]*?) left to add to your order/i)
+      if (!left) return null
+      const arrives = t.match(/Arrives ([^\n]+)/i)
+      return { editableFor: left[1].trim(), arrives: arrives ? arrives[1].trim() : null }
+    })
+    .catch(() => null)
 }
 
 async function signedInOrThrow(page: Page) {
@@ -351,7 +379,19 @@ export async function getCart() {
   return withPage(async page => {
     const cart = await loadCart(page)
     await signedInOrThrow(page)
-    return { ...toCart(cart), fulfillment: toFulfillment(cart) }
+    const openOrder = await openOrderInfo(page)
+    return {
+      ...toCart(cart),
+      fulfillment: toFulfillment(cart),
+      ...(openOrder
+        ? {
+            openOrder: {
+              ...openOrder,
+              note: "Cart items are being added to an order already placed. They only join it if the person confirms 'Add items to today's order' at checkout; there is no separate time slot.",
+            },
+          }
+        : {}),
+    }
   })
 }
 
@@ -803,11 +843,15 @@ async function openSlotPanel(page: Page) {
   })
   if (!opened) {
     slotsRes.catch(() => {})
-    throw new Error(
-      cartEmpty(cart)
-        ? 'The cart is empty: Walmart only shows pickup/delivery times for a cart with items'
-        : 'Could not open the time-slot panel (the cart page layout may have changed)'
-    )
+    if (cartEmpty(cart)) throw new Error('The cart is empty: Walmart only shows pickup/delivery times for a cart with items')
+    const oo = await openOrderInfo(page)
+    if (oo)
+      throw new Error(
+        `There is an order already placed that can still take items (${oo.editableFor} left` +
+          `${oo.arrives ? `, arrives ${oo.arrives}` : ''}). Cart items join that order and its delivery window, so ` +
+          'Walmart shows no time slots until it closes or a new order is started.'
+      )
+    throw new Error('Could not open the time-slot panel (the cart page layout may have changed)')
   }
   const body: any = await (await slotsRes).json()
   if (!body?.data?.slots) throw new Error(`Time slots not returned: ${JSON.stringify(body?.errors || body).slice(0, 300)}`)
