@@ -132,7 +132,7 @@ server.registerTool(
       '"charged": false). Walmart does not say which ordered item a substitute replaced. Also a per-shipment summary ' +
       '("7 items received", "1 unavailable item") and subtotal, savings, fees, tax, tip and total. Payment and address ' +
       'details are not returned.',
-    inputSchema: { orderId: z.string().min(1).describe('Order id from get_orders, e.g. 600000144723643') },
+    inputSchema: { orderId: z.string().min(1).describe('Order id from get_orders, e.g. 600000123456789') },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ orderId }) => run(() => getOrderDetails(orderId))
