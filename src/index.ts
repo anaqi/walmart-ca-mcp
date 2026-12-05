@@ -15,6 +15,7 @@ import {
   getProductDetails,
   removeFromCart,
   reserveSlot,
+  setCartQuantity,
   setFulfillmentMode,
   searchProducts,
   sessionStatus,
@@ -163,6 +164,22 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   },
   async ({ product, quantity }) => run(() => addToCart(product, quantity ?? 1))
+)
+
+server.registerTool(
+  'set_cart_quantity',
+  {
+    title: 'Set quantity in Walmart.ca cart',
+    description:
+      'Set an item already in the signed-in cart to an exact quantity (0 removes it). Use add_to_cart for items not ' +
+      'yet in the cart. Returns the new line total and cart subtotal.',
+    inputSchema: {
+      product: z.string().min(1).describe('Product id (as in get_cart) or walmart.ca product URL'),
+      quantity: z.number().int().min(0).max(12).describe('New quantity, 0-12'),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+  },
+  async ({ product, quantity }) => run(() => setCartQuantity(product, quantity))
 )
 
 server.registerTool(

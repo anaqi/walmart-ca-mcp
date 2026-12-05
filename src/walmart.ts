@@ -1006,3 +1006,49 @@ export async function getMyDeals(opts: { includePossible?: boolean } = {}) {
       .map(({ sharedWords, ...rest }) => rest),
   }
 }
+
+/**
+ * Set a cart line to an exact quantity with the cart page's own - / + buttons ("Increase quantity <name>, Current
+ * Quantity N"). 0 removes the item. Each click waits for the cart update before the next one.
+ */
+export async function setCartQuantity(idOrUrl: string, quantity: number) {
+  const id = productIdFrom(idOrUrl)
+  const target = Math.floor(quantity)
+  if (target < 0 || target > 12) throw new Error('Quantity must be between 0 and 12')
+  if (target === 0) return { ...(await removeFromCart(id)), quantity: 0 }
+  return withPage(async page => {
+    const before = toCart(await loadCart(page))
+    await signedInOrThrow(page)
+    const line = before.items.find(l => l.id === id)
+    if (!line) throw new Error(`Product ${id} is not in the cart (use add_to_cart first)`)
+    if (line.maxQuantity != null && target > line.maxQuantity) throw new Error(`Walmart allows at most ${line.maxQuantity} of this item`)
+    let current = line.quantity
+    let guard = 0
+    while (current !== target && guard++ < 15) {
+      const dir = target > current ? 'Increase' : 'Decrease'
+      await clickAndWaitForUpdate(
+        page,
+        () =>
+          page.evaluate(
+            (dir: string, name: string) => {
+              const b = [...document.querySelectorAll('button')].find(x => {
+                const label = (x.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim()
+                return label.startsWith(`${dir} quantity ${name},`) || label === `${dir} quantity ${name}`
+              }) as HTMLButtonElement | undefined
+              if (!b || b.disabled) return false
+              b.click()
+              return true
+            },
+            dir,
+            line.name
+          ),
+        `${dir} quantity${dir === 'Increase' ? ' (the item may be at its limit)' : ''}`
+      )
+      current += dir === 'Increase' ? 1 : -1
+    }
+    const after = toCart(await loadCart(page))
+    const now = after.items.find(l => l.id === id)
+    if (!now || now.quantity !== target) throw new Error(`The cart shows ${now?.quantity ?? 0} instead of ${target}`)
+    return { product: now.name, quantity: now.quantity, lineTotal: now.lineTotal, cart: { itemCount: after.itemCount, subtotal: after.subtotal } }
+  })
+}
